@@ -28,6 +28,10 @@ os.environ |= {
     .render_as_string(hide_password=False),
     "EDUSMART_JWT_SECRET": secrets.token_hex(32),
     "EDUSMART_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+    # Keys in a developer's .env must not reach the tests, which would then cost money.
+    "EDUSMART_AI_PROVIDER": "nvidia",
+    "EDUSMART_NVIDIA_API_KEY": "",
+    "EDUSMART_ANTHROPIC_API_KEY": "",
 }
 
 from httpx import ASGITransport, AsyncClient, Response  # noqa: E402
@@ -47,9 +51,7 @@ async def owner() -> AsyncIterator[AsyncEngine]:
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True)
     engine = create_async_engine(OWNER_URL)
     async with engine.begin() as connection:
-        await connection.execute(
-            text(f"ALTER ROLE edusmart_app LOGIN PASSWORD '{APP_PASSWORD}'")
-        )
+        await connection.execute(text(f"ALTER ROLE edusmart_app LOGIN PASSWORD '{APP_PASSWORD}'"))
     yield engine
     await engine.dispose()
 

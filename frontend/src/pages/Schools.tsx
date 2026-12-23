@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { errorText, request } from "../api";
+import { errorText, formatDollars, request } from "../api";
 import type { School } from "../api";
-import { ActionForm, Alert, Field } from "../ui";
+import { ActionForm, Alert, Field, FormPanel } from "../ui";
 
 const NOT_SENT = "The invite email could not be sent. Invite the admin again in a few minutes.";
 
@@ -48,6 +48,27 @@ export function Schools() {
                   Invite admin again
                 </button>
               )}
+              <FormPanel
+                title={`AI limit: ${formatDollars(school.ai_monthly_limit)} a month`}
+                submit="Save limit"
+                onSubmit={async (values) => {
+                  await request("PUT", `/platform/schools/${school.id}/ai-limit`, values);
+                  setNotice(`The AI limit of ${school.name} was saved.`);
+                  await load();
+                }}
+              >
+                <Field
+                  label="US dollars a month"
+                  name="ai_monthly_limit"
+                  type="number"
+                  min={0}
+                  max={100000}
+                  step={0.01}
+                  required
+                  defaultValue={Number(school.ai_monthly_limit)}
+                  hint="Zero turns AI off for this school."
+                />
+              </FormPanel>
             </li>
           ))}
         </ul>

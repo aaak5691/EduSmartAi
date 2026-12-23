@@ -77,6 +77,33 @@ class EmailStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
+class QuestionKind(enum.StrEnum):
+    MCQ = "mcq"
+    TRUE_FALSE = "true_false"
+    FILL_BLANK = "fill_blank"
+    SHORT = "short"
+    LONG = "long"
+
+
+class Difficulty(enum.StrEnum):
+    EASY = "easy"
+    MEDIUM = "medium"
+    HARD = "hard"
+
+
+class JobKind(enum.StrEnum):
+    PAPER = "paper"
+    QUESTION = "question"
+
+
+class JobStatus(enum.StrEnum):
+    # Waiting for its first or next attempt.
+    QUEUED = "queued"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+
+
 class Base(DeclarativeBase):
     # RETURNING would need SELECT rights on rows the current scope may only insert.
     __mapper_args__ = {"eager_defaults": False}
@@ -96,6 +123,7 @@ class School(Base):
         CheckConstraint(
             "fee_reminder_days BETWEEN 0 AND 60", name="ck_schools_fee_reminder_days"
         ),
+        CheckConstraint("ai_monthly_limit >= 0", name="ck_schools_ai_monthly_limit"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -106,6 +134,8 @@ class School(Base):
     attendance_threshold: Mapped[int] = mapped_column(default=75, server_default="75")
     # Parents get a reminder this many days before a fee is due.
     fee_reminder_days: Mapped[int] = mapped_column(default=7, server_default="7")
+    # What the school's AI requests may cost in a month, in US dollars.
+    ai_monthly_limit: Mapped[Decimal] = mapped_column(default=Decimal(5), server_default="5")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -794,4 +824,117 @@ class Notification(Base):
     email_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
     next_attempt_at: Mapped[datetime]
     emailed_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class QuestionPaper(Base):
+    """What a teacher asked for. The paper itself is in its versions."""
+
+    __tablename__ = "question_papers"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_question_papers_school_id"),
+        CheckConstraint(
+            "num_nonnulls(approved_at, approved_version) <> 1", name="ck_question_papers_approval"
+        ),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        _school_fk(["class_id"], "classes", ["id"]),
+        _school_fk(["subject_id"], "subjects", ["id"]),
+        Index("ix_question_papers_membership_id_created_at", "membership_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    membership_id: Mapped[uuid.UUID]
+    class_id: Mapped[uuid.UUID]
+    subject_id: Mapped[uuid.UUID]
+    title: Mapped[str]
+    request: Mapped[dict[str, Any]]
+    approved_at: Mapped[datetime | None]
+    approved_version: Mapped[int | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class PaperVersion(Base):
+    """Every save adds one. The web app cannot change or delete them."""
+
+    __tablename__ = "paper_versions"
+    __table_args__ = (
+        UniqueConstraint("paper_id", "number", name="uq_paper_versions_number"),
+        _school_fk(["paper_id"], "question_papers", ["id"]),
+        _school_fk(["job_id"], "ai_jobs", ["id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    paper_id: Mapped[uuid.UUID]
+    number: Mapped[int]
+    content: Mapped[dict[str, Any]]
+    # The request that wrote it, or none if the teacher did.
+    job_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AiJob(Base):
+    """One request to the AI service. It stays here until it is answered, so none is lost."""
+
+    __tablename__ = "ai_jobs"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_ai_jobs_school_id"),
+        CheckConstraint("kind IN ('paper', 'question')", name="ck_ai_jobs_kind"),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'done', 'failed')", name="ck_ai_jobs_status"
+        ),
+        _school_fk(["paper_id"], "question_papers", ["id"]),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        Index("ix_ai_jobs_paper_id_created_at", "paper_id", "created_at"),
+        Index(
+            "uq_ai_jobs_open",
+            "paper_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+        Index(
+            "ix_ai_jobs_queue",
+            "school_id",
+            "next_attempt_at",
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    paper_id: Mapped[uuid.UUID]
+    membership_id: Mapped[uuid.UUID]
+    kind: Mapped[str]
+    # Which question to replace, and what the teacher wants instead.
+    details: Mapped[dict[str, Any]]
+    status: Mapped[str]
+    # Times the service was asked and did not answer, and drafts that did not match the request.
+    attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    rejections: Mapped[int] = mapped_column(default=0, server_default="0")
+    problem: Mapped[str | None]
+    # While running, the time after which another process may take it over.
+    next_attempt_at: Mapped[datetime]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AiUsage(Base):
+    """What one answer cost, whether or not the draft was usable."""
+
+    __tablename__ = "ai_usage"
+    __table_args__ = (
+        _school_fk(["job_id"], "ai_jobs", ["id"]),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        Index("ix_ai_usage_school_id_created_at", "school_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    job_id: Mapped[uuid.UUID]
+    membership_id: Mapped[uuid.UUID]
+    model: Mapped[str]
+    input_tokens: Mapped[int]
+    output_tokens: Mapped[int]
+    # In US dollars.
+    cost: Mapped[Decimal] = mapped_column(Numeric(12, 6))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

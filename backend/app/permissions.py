@@ -17,6 +17,8 @@ class Permission(enum.StrEnum):
     FEES_RECORD_PAYMENT = "fees.record_payment"
     FEES_GIVE_CONCESSION = "fees.give_concession"
     NOTICES_MANAGE = "notices.manage"
+    PAPERS_WRITE = "papers.write"
+    AI_USAGE_VIEW = "ai_usage.view"
     PLATFORM_MANAGE_SCHOOLS = "platform.manage_schools"
 
 
@@ -34,6 +36,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FEES_RECORD_PAYMENT,
             Permission.FEES_GIVE_CONCESSION,
             Permission.NOTICES_MANAGE,
+            Permission.AI_USAGE_VIEW,
         }
     ),
     # Accountants cannot give concessions, so nobody can both reduce a fee and hide the cash,
@@ -47,7 +50,11 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
         }
     ),
     Role.TEACHER: frozenset(
-        {Permission.SECTIONS_VIEW_ASSIGNED, Permission.ATTENDANCE_MARK_ASSIGNED}
+        {
+            Permission.SECTIONS_VIEW_ASSIGNED,
+            Permission.ATTENDANCE_MARK_ASSIGNED,
+            Permission.PAPERS_WRITE,
+        }
     ),
     # Parents open children through the guardian link, so staff can be parents too.
     Role.PARENT: frozenset(),

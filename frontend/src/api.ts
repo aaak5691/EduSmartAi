@@ -28,6 +28,97 @@ export interface School extends SchoolSummary {
   board: string;
   timezone: string;
   has_admin: boolean;
+  /** US dollars a month. */
+  ai_monthly_limit: string;
+}
+
+export type QuestionKind = "mcq" | "true_false" | "fill_blank" | "short" | "long";
+export type Difficulty = "easy" | "medium" | "hard";
+
+export const KIND_NAMES: Record<QuestionKind, string> = {
+  mcq: "Multiple choice questions",
+  true_false: "True or false",
+  fill_blank: "Fill in the blanks",
+  short: "Short answer questions",
+  long: "Long answer questions",
+};
+
+export interface PaperOptions {
+  classes: (Named & { subjects: Named[] })[];
+  problem: string | null;
+}
+
+export interface PaperRequest {
+  class_id: string;
+  subject_id: string;
+  title: string;
+  language: string;
+  topics: string;
+  notes: string;
+  duration_minutes: number;
+  total_marks: string;
+  parts: { kind: QuestionKind; count: number; marks: string }[];
+  mix: Record<Difficulty, number>;
+}
+
+export interface PaperQuestion {
+  id: string;
+  text: string;
+  options: string[];
+  answer: string;
+  marks: string;
+  difficulty: Difficulty;
+}
+
+export interface PaperContent {
+  title: string;
+  duration_minutes: number;
+  instructions: string;
+  parts: { kind: QuestionKind; questions: PaperQuestion[] }[];
+}
+
+export type JobStatus = "queued" | "running" | "done" | "failed";
+
+export interface PaperListItem {
+  id: string;
+  title: string;
+  class_name: string;
+  subject_name: string;
+  created_at: string;
+  approved_at: string | null;
+  job_status: JobStatus;
+  has_draft: boolean;
+}
+
+export interface Paper {
+  id: string;
+  title: string;
+  class_name: string;
+  subject_name: string;
+  request: PaperRequest;
+  approved_at: string | null;
+  job: {
+    kind: "paper" | "question";
+    status: JobStatus;
+    problem: string | null;
+    next_attempt_at: string;
+    question_id: string | null;
+  };
+  versions: { number: number; created_at: string; by_ai: boolean }[];
+  content: PaperContent | null;
+}
+
+export interface AiUse {
+  month: string;
+  monthly_limit: string;
+  cost: string;
+  teachers: { name: string; papers: number; replaced_questions: number; cost: string }[];
+}
+
+const DOLLARS = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+export function formatDollars(amount: string) {
+  return DOLLARS.format(Number(amount));
 }
 
 export interface Staff {

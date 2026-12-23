@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { METHOD_NAMES, request, ROLE_NAMES } from "../api";
+import { formatDollars, METHOD_NAMES, request, ROLE_NAMES } from "../api";
 import type { AuditEvent, PaymentMethod, Role } from "../api";
 import { Alert, formatDate, formatMoney, formatTime, useAction } from "../ui";
 
@@ -52,6 +52,10 @@ const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> 
   "guardian.removed": (d) => `Removed a guardian from student ${d.admission_number}`,
   "guardian.invited": (d) => `Gave ${d.email} parent access, student ${d.admission_number}`,
   "guardian.access_stopped": (d) => `Stopped parent access of ${d.email}, student ${d.admission_number}`,
+  "paper.approved": (d) => `Approved the question paper ${d.title}, ${d.class}, ${d.subject}`,
+  "paper.reopened": (d) => `Reopened the question paper ${d.title}, ${d.class}, ${d.subject}`,
+  "ai_limit.changed": (d) =>
+    `Changed the monthly AI limit from ${formatDollars(d.from)} to ${formatDollars(d.to)}`,
   "holiday.created": (d) => `Added the holiday ${d.name}, ${formatDate(d.from)} to ${formatDate(d.to)}`,
   "holiday.deleted": (d) => `Deleted the holiday ${d.name}, ${formatDate(d.from)} to ${formatDate(d.to)}`,
   "attendance.threshold_changed": (d) => `Changed the attendance limit from ${d.from}% to ${d.to}%`,
