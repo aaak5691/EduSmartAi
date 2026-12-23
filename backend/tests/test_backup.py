@@ -224,3 +224,26 @@ def test_the_commands_say_what_is_missing() -> None:
     )
     assert result.returncode == 1
     assert result.stderr.strip() == "Set EDUSMART_BACKUP_DIR first."
+
+
+@pytest.mark.parametrize("tool", ["pg_dump", "pg_restore"])
+@pytest.mark.parametrize("version", ["18.1", None])
+async def test_tools_of_another_version_are_refused(
+    world: World,
+    folder: Path,
+    empty_database: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    version: str | None,
+) -> None:
+    if tool == "pg_restore":
+        await backup.make_backup()
+    if version:
+        fake = tmp_path / tool
+        fake.write_text(f"#!/bin/sh\necho '{tool} (PostgreSQL) {version}'\n")
+        fake.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    run = backup.make_backup() if tool == "pg_dump" else backup.restore(None)
+    with pytest.raises(backup.BackupError, match=f"{tool} of PostgreSQL"):
+        await run

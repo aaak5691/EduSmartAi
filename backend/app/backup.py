@@ -118,6 +118,22 @@ def _environment(url: URL) -> dict[str, str]:
     return os.environ | {name: str(value) for name, value in values.items() if value}
 
 
+async def _check_tool(connection: AsyncConnection, tool: str) -> None:
+    """An older tool refuses a newer server, and what a newer one writes can fail on an older
+    server. That would only show in the middle of a recovery."""
+    server = int(await connection.scalar(text("SHOW server_version_num")) or 0) // 10_000
+    try:
+        output = await asyncio.to_thread(subprocess.check_output, [tool, "--version"], text=True)
+    except FileNotFoundError as error:
+        raise BackupError(f"Install {tool} of PostgreSQL {server} first.") from error
+    match = re.search(r"\d+", output)
+    if match is None or int(match[0]) != server:
+        raise BackupError(
+            f"The database is PostgreSQL {server}, but this machine runs {output.strip()}."
+            f" Put {tool} of PostgreSQL {server} first on the PATH."
+        )
+
+
 async def _row_counts(connection: AsyncConnection) -> dict[str, int]:
     tables = await connection.scalars(
         text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename")
@@ -208,6 +224,8 @@ async def make_backup() -> str:
     engine = create_async_engine(_owner_url())
     try:
         async with engine.connect() as connection:
+            await _check_tool(connection, "pg_dump")
+            await connection.rollback()
             # The rows are counted in the same moment of the database that pg_dump reads.
             await connection.execution_options(isolation_level="REPEATABLE READ")
             # Without this, another role than the owner would count and save only what it may see.
@@ -303,6 +321,7 @@ async def _restore(path: Path, url: URL) -> dict[str, Any]:
     engine = create_async_engine(url)
     try:
         async with engine.begin() as connection:
+            await _check_tool(connection, "pg_restore")
             await _check_empty(connection)
             # The rights in the backup name this role, and a new server does not have it.
             await connection.execute(

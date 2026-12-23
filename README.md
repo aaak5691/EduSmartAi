@@ -46,7 +46,7 @@ It signs them out everywhere. They still need their password, and set up a new a
 
 ## Test it
 
-The tests need the owner URL of an empty, disposable database. They set the password of its server's `edusmart_app` role.
+The tests need the owner URL of an empty, disposable database. They set the password of its server's `edusmart_app` role. The backup tests also need `pg_dump` and `pg_restore` of the server's version.
 
 ```sh
 cd backend

@@ -23,7 +23,7 @@
 
 The machine that runs it needs:
 
-- `pg_dump` and `pg_restore` of the database's PostgreSQL version or newer.
+- `pg_dump` and `pg_restore` of the same PostgreSQL version as the database, for example 16. The commands refuse others, because a backup made with a newer version can fail to restore.
 - The same settings as the API, plus `EDUSMART_MIGRATION_DATABASE_URL`, `EDUSMART_BACKUP_DIR` and `EDUSMART_BACKUP_KEY`.
 - Storage that is not lost with the database. Copy the folder to another provider or account as well.
 
