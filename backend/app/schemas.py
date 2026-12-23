@@ -1,9 +1,20 @@
+import re
 import uuid
-from datetime import datetime
-from typing import Annotated, Any, Literal
+from datetime import date, datetime
+from typing import Annotated, Any, Literal, Self
 from zoneinfo import available_timezones
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.models import MembershipStatus, Role
 
@@ -19,6 +30,7 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 NewPassword = Annotated[str, Field(min_length=10, max_length=128)]
 LinkToken = Annotated[str, Field(min_length=1, max_length=200)]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=32)]
+StaffRole = Literal[Role.SCHOOL_ADMIN, Role.ACCOUNTANT, Role.TEACHER]
 Timezone = Annotated[str, AfterValidator(_known_timezone)]
 
 
@@ -104,6 +116,7 @@ class Me(Output):
     school: SchoolSummary | None
     role: Role | None
     permissions: list[str]
+    has_children: bool
     schools: list[SchoolSummary]
 
 
@@ -148,11 +161,11 @@ class InviteSent(Output):
 class StaffInvite(Input):
     full_name: Name
     email: Email
-    role: Role
+    role: StaffRole
 
 
 class StaffUpdate(Input):
-    role: Role
+    role: StaffRole
 
 
 class StaffOut(Output):
@@ -175,3 +188,238 @@ class AuditEventOut(Output):
     details: dict[str, Any]
     ip_address: str | None
     created_at: datetime
+
+
+def _single_spaces(value: Any) -> Any:
+    return " ".join(value.split()) if isinstance(value, str) else value
+
+
+def _blank_to_none(value: Any) -> Any:
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+def _phone(value: str) -> str:
+    digits = re.sub(r"[\s().-]", "", value)
+    if not re.fullmatch(r"\+?[0-9]{7,15}", digits):
+        raise ValueError("Phone number must have 7 to 15 digits")
+    return digits
+
+
+def _birth_date(value: date) -> date:
+    if not date(1950, 1, 1) <= value < date.today():
+        raise ValueError("Date of birth must be in the past")
+    return value
+
+
+Label = Annotated[
+    str, BeforeValidator(_single_spaces), StringConstraints(min_length=1, max_length=100)
+]
+PersonName = Annotated[
+    str, BeforeValidator(_single_spaces), StringConstraints(min_length=1, max_length=200)
+]
+OptionalPhone = Annotated[
+    Annotated[str, AfterValidator(_phone)] | None, BeforeValidator(_blank_to_none)
+]
+OptionalEmail = Annotated[Email | None, BeforeValidator(_blank_to_none)]
+BirthDate = Annotated[date, AfterValidator(_birth_date)]
+
+
+class NameInput(Input):
+    name: Label
+
+
+class NamedOut(Output):
+    id: uuid.UUID
+    name: str
+
+
+class YearInput(Input):
+    name: Label
+    starts_on: date
+    ends_on: date
+
+    @model_validator(mode="after")
+    def check_dates(self) -> Self:
+        if self.ends_on <= self.starts_on:
+            raise ValueError("The year must end after it starts")
+        return self
+
+
+class YearCreate(YearInput):
+    copy_sections_from: uuid.UUID | None = None
+
+
+class YearOut(NamedOut):
+    starts_on: date
+    ends_on: date
+    is_current: bool
+
+
+class Academics(Output):
+    years: list[YearOut]
+    classes: list[NamedOut]
+    subjects: list[NamedOut]
+
+
+class SectionCreate(Input):
+    academic_year_id: uuid.UUID
+    class_id: uuid.UUID
+    name: Label
+
+
+class AssignmentCreate(Input):
+    subject_id: uuid.UUID
+    staff_id: uuid.UUID
+
+
+class AssignmentOut(Output):
+    id: uuid.UUID
+    subject: str
+    teacher: str
+
+
+class SectionOut(NamedOut):
+    class_name: str
+    student_count: int
+    assignments: list[AssignmentOut]
+
+
+class GuardianInput(Input):
+    full_name: PersonName
+    relationship: Label
+    phone: OptionalPhone = None
+    email: OptionalEmail = None
+
+
+class StudentDetailsInput(Input):
+    admission_number: Label
+    full_name: PersonName
+    date_of_birth: BirthDate
+
+
+class StudentInput(StudentDetailsInput):
+    guardians: Annotated[list[GuardianInput], Field(min_length=1, max_length=4)]
+
+    @field_validator("guardians")
+    @classmethod
+    def check_contact(cls, guardians: list[GuardianInput]) -> list[GuardianInput]:
+        if not any(guardian.phone or guardian.email for guardian in guardians):
+            raise ValueError("At least one guardian needs a phone number or email")
+        return guardians
+
+
+class StudentCreate(StudentInput):
+    section_id: uuid.UUID
+    allow_duplicate: bool = False
+
+
+class StudentCreated(Output):
+    id: uuid.UUID
+
+
+class StudentListItem(Output):
+    id: uuid.UUID
+    admission_number: str
+    full_name: str
+    date_of_birth: date
+    class_name: str | None
+    section_name: str | None
+
+
+class StudentPage(Output):
+    total: int
+    students: list[StudentListItem]
+
+
+class GuardianOut(Output):
+    id: uuid.UUID
+    full_name: str
+    relationship: str
+    phone: str | None
+    email: str | None
+    access: Literal["none", "invited", "active"]
+
+
+class EnrolmentOut(Output):
+    year: str
+    is_current: bool
+    class_name: str
+    section_name: str
+
+
+class ConsentOut(Output):
+    id: int
+    guardian_name: str
+    purpose: str
+    version: str
+    action: Literal["given", "withdrawn"]
+    decided_on: date
+    recorded_by_email: str
+    created_at: datetime
+    can_withdraw: bool
+
+
+class StudentDetail(StudentListItem):
+    guardians: list[GuardianOut]
+    enrolments: list[EnrolmentOut]
+    consents: list[ConsentOut]
+
+
+class SectionChange(Input):
+    section_id: uuid.UUID
+
+
+class ConsentCreate(Input):
+    guardian_id: uuid.UUID
+    purpose: Label
+    version: Label
+    decided_on: date
+
+
+class ConsentWithdraw(Input):
+    decided_on: date
+
+
+class PromotionRequest(Input):
+    from_section_id: uuid.UUID
+    to_section_id: uuid.UUID
+    student_ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=500)]
+
+
+class PromotionResult(Output):
+    moved: int
+    already_enrolled: int
+
+
+class ImportIssue(Output):
+    row: int
+    message: str
+
+
+class ImportReport(Output):
+    student_count: int
+    errors: list[ImportIssue]
+    warnings: list[ImportIssue]
+
+
+class SectionStudent(Output):
+    id: uuid.UUID
+    admission_number: str
+    full_name: str
+
+
+class AssignedSection(Output):
+    id: uuid.UUID
+    class_name: str
+    section_name: str
+    subjects: list[str]
+    student_count: int
+
+
+class Child(Output):
+    id: uuid.UUID
+    full_name: str
+    admission_number: str
+    year: str | None
+    class_name: str | None
+    section_name: str | None

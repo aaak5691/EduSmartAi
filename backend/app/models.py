@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -8,11 +8,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     UniqueConstraint,
     false,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -22,6 +24,7 @@ class Role(enum.StrEnum):
     SCHOOL_ADMIN = "school_admin"
     ACCOUNTANT = "accountant"
     TEACHER = "teacher"
+    PARENT = "parent"
 
 
 class MembershipStatus(enum.StrEnum):
@@ -71,8 +74,10 @@ class Membership(Base):
     __tablename__ = "memberships"
     __table_args__ = (
         UniqueConstraint("school_id", "user_id", name="uq_memberships_school_user"),
+        UniqueConstraint("school_id", "id", name="uq_memberships_school_id"),
         CheckConstraint(
-            "role IN ('school_admin', 'accountant', 'teacher')", name="ck_memberships_role"
+            "role IN ('school_admin', 'accountant', 'teacher', 'parent')",
+            name="ck_memberships_role",
         ),
         CheckConstraint(
             "status IN ('invited', 'active', 'removed')", name="ck_memberships_status"
@@ -143,4 +148,187 @@ class AuditEvent(Base):
     action: Mapped[str]
     details: Mapped[dict[str, Any]]
     ip_address: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+def _school_fk(columns: list[str], table: str, targets: list[str]) -> ForeignKeyConstraint:
+    """Includes school_id, so a row cannot point into another school."""
+    return ForeignKeyConstraint(
+        ["school_id", *columns], [f"{table}.school_id", *(f"{table}.{name}" for name in targets)]
+    )
+
+
+class AcademicYear(Base):
+    __tablename__ = "academic_years"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_academic_years_school_id"),
+        UniqueConstraint("school_id", "name", name="uq_academic_years_name"),
+        CheckConstraint("ends_on > starts_on", name="ck_academic_years_dates"),
+        Index(
+            "uq_academic_years_current",
+            "school_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    name: Mapped[str]
+    starts_on: Mapped[date]
+    ends_on: Mapped[date]
+    is_current: Mapped[bool]
+
+
+class SchoolClass(Base):
+    __tablename__ = "classes"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_classes_school_id"),
+        UniqueConstraint("school_id", "name", name="uq_classes_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    name: Mapped[str]
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_subjects_school_id"),
+        UniqueConstraint("school_id", "name", name="uq_subjects_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    name: Mapped[str]
+
+
+class Section(Base):
+    __tablename__ = "sections"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_sections_school_id"),
+        UniqueConstraint("school_id", "academic_year_id", "id", name="uq_sections_school_year_id"),
+        UniqueConstraint("academic_year_id", "class_id", "name", name="uq_sections_name"),
+        _school_fk(["academic_year_id"], "academic_years", ["id"]),
+        _school_fk(["class_id"], "classes", ["id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    academic_year_id: Mapped[uuid.UUID]
+    class_id: Mapped[uuid.UUID]
+    name: Mapped[str]
+
+
+class TeacherAssignment(Base):
+    __tablename__ = "teacher_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "section_id", "subject_id", "membership_id", name="uq_teacher_assignments"
+        ),
+        _school_fk(["section_id"], "sections", ["id"]),
+        _school_fk(["subject_id"], "subjects", ["id"]),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        Index("ix_teacher_assignments_membership_id", "membership_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    section_id: Mapped[uuid.UUID]
+    subject_id: Mapped[uuid.UUID]
+    membership_id: Mapped[uuid.UUID]
+
+
+class Student(Base):
+    __tablename__ = "students"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_students_school_id"),
+        UniqueConstraint("school_id", "admission_number", name="uq_students_admission_number"),
+        Index("ix_students_school_id_full_name", "school_id", "full_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    admission_number: Mapped[str]
+    full_name: Mapped[str]
+    date_of_birth: Mapped[date]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Guardian(Base):
+    """membership_id is the parent's account. It alone decides which children they can open."""
+
+    __tablename__ = "guardians"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_guardians_school_id"),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        Index("ix_guardians_school_id_email", "school_id", "email"),
+        Index("ix_guardians_membership_id", "membership_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    full_name: Mapped[str]
+    phone: Mapped[str | None]
+    email: Mapped[str | None]
+    membership_id: Mapped[uuid.UUID | None]
+
+
+class StudentGuardian(Base):
+    __tablename__ = "student_guardians"
+    __table_args__ = (
+        UniqueConstraint("student_id", "guardian_id", name="uq_student_guardians"),
+        UniqueConstraint("school_id", "student_id", "guardian_id", name="uq_student_guardians_school"),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(["guardian_id"], "guardians", ["id"]),
+        Index("ix_student_guardians_guardian_id", "guardian_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    guardian_id: Mapped[uuid.UUID]
+    relationship: Mapped[str]
+
+
+class Enrolment(Base):
+    __tablename__ = "enrolments"
+    __table_args__ = (
+        UniqueConstraint("student_id", "academic_year_id", name="uq_enrolments_student_year"),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(
+            ["academic_year_id", "section_id"], "sections", ["academic_year_id", "id"]
+        ),
+        Index("ix_enrolments_section_id", "section_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    academic_year_id: Mapped[uuid.UUID]
+    section_id: Mapped[uuid.UUID]
+
+
+class Consent(Base):
+    """Insert only. A withdrawal is a new row, and the newest row per purpose is the current one."""
+
+    __tablename__ = "consents"
+    __table_args__ = (
+        CheckConstraint("action IN ('given', 'withdrawn')", name="ck_consents_action"),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(["guardian_id"], "guardians", ["id"]),
+        Index("ix_consents_student_id", "student_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    guardian_id: Mapped[uuid.UUID]
+    purpose: Mapped[str]
+    version: Mapped[str]
+    action: Mapped[str]
+    decided_on: Mapped[date]
+    recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    recorded_by_email: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

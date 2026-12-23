@@ -4,7 +4,16 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 
 from app.database import check_database_role, engine
-from app.routers import audit_events, auth, platform, staff
+from app.routers import (
+    academics,
+    audit_events,
+    auth,
+    mine,
+    platform,
+    staff,
+    student_import,
+    students,
+)
 
 
 @asynccontextmanager
@@ -17,7 +26,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="EduSmart AI", lifespan=lifespan)
 
 api = APIRouter(prefix="/api/v1")
-for module in (auth, platform, staff, audit_events):
+for module in (
+    auth,
+    platform,
+    staff,
+    academics,
+    student_import,
+    students,
+    mine,
+    audit_events,
+):
     api.include_router(module.router)
 app.include_router(api)
 

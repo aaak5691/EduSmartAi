@@ -8,6 +8,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pyotp
 import pytest
@@ -69,6 +70,13 @@ def link_token(body: str) -> str:
     match = re.search(r"#(\S+)", body)
     assert match
     return match.group(1)
+
+
+async def call(client: AsyncClient, method: str, path: str, **body: Any) -> Any:
+    """For steps that must work. Tests of refusals use the client directly."""
+    response = await client.request(method, path, json=body or None)
+    assert response.is_success, f"{method} {path}: {response.text}"
+    return response.json() if response.content else None
 
 
 def new_client() -> AsyncClient:
@@ -166,3 +174,77 @@ async def world(owner: AsyncEngine, outbox: list[tuple[str, str]]) -> AsyncItera
     yield World(outbox, platform, make_school, hire)
     for client in clients:
         await client.aclose()
+
+
+GUARDIAN = {
+    "full_name": "Meena Rao",
+    "relationship": "Mother",
+    "phone": "9876543210",
+    "email": None,
+}
+
+
+@dataclass
+class Records:
+    """One school year with a class, a section and a subject."""
+
+    client: AsyncClient
+    year: str
+    class_id: str
+    section: str
+    subject: str
+
+    async def add_section(self, name: str, year: str | None = None) -> str:
+        section = await call(
+            self.client,
+            "POST",
+            "/academics/sections",
+            academic_year_id=year or self.year,
+            class_id=self.class_id,
+            name=name,
+        )
+        return section["id"]
+
+    async def add_student(self, number: str, **changes: Any) -> str:
+        student = {
+            "admission_number": number,
+            "full_name": f"Student {number}",
+            "date_of_birth": "2015-06-01",
+            "section_id": self.section,
+            "guardians": [GUARDIAN],
+        } | changes
+        return (await call(self.client, "POST", "/students", **student))["id"]
+
+    async def student(self, student_id: str) -> dict[str, Any]:
+        return await call(self.client, "GET", f"/students/{student_id}")
+
+    async def staff_id(self, email: str) -> str:
+        staff = await call(self.client, "GET", "/staff")
+        return next(member["id"] for member in staff if member["email"] == email)
+
+    async def assign(self, teacher: Person, section: str | None = None) -> str:
+        assignment = await call(
+            self.client,
+            "POST",
+            f"/academics/sections/{section or self.section}/assignments",
+            subject_id=self.subject,
+            staff_id=await self.staff_id(teacher.email),
+        )
+        return assignment["id"]
+
+
+async def set_up_records(school: SchoolFixture) -> Records:
+    client = school.admin.client
+    year = await call(
+        client,
+        "POST",
+        "/academics/years",
+        name="2026-27",
+        starts_on="2026-04-01",
+        ends_on="2027-03-31",
+    )
+    school_class = await call(client, "POST", "/academics/classes", name="Class 5")
+    subject = await call(client, "POST", "/academics/subjects", name="Maths")
+    records = Records(client, year["id"], school_class["id"], "", subject["id"])
+    records.section = await records.add_section("A")
+    return records

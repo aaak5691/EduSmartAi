@@ -1,10 +1,12 @@
-export type Role = "school_admin" | "accountant" | "teacher";
+export type StaffRole = "school_admin" | "accountant" | "teacher";
+export type Role = StaffRole | "parent";
 
-export const ROLE_NAMES: Record<Role, string> = {
+export const STAFF_ROLE_NAMES: Record<StaffRole, string> = {
   school_admin: "School admin",
   accountant: "Accountant",
   teacher: "Teacher",
 };
+export const ROLE_NAMES: Record<Role, string> = { ...STAFF_ROLE_NAMES, parent: "Parent" };
 
 export interface SchoolSummary {
   id: string;
@@ -18,6 +20,7 @@ export interface Me {
   role: Role | null;
   permissions: string[];
   schools: SchoolSummary[];
+  has_children: boolean;
 }
 
 export interface School extends SchoolSummary {
@@ -30,7 +33,7 @@ export interface Staff {
   id: string;
   full_name: string;
   email: string;
-  role: Role;
+  role: StaffRole;
   status: "invited" | "active";
 }
 
@@ -42,16 +45,109 @@ export interface AuditEvent {
   created_at: string;
 }
 
+export interface Named {
+  id: string;
+  name: string;
+}
+
+export interface Year extends Named {
+  starts_on: string;
+  ends_on: string;
+  is_current: boolean;
+}
+
+export interface Academics {
+  years: Year[];
+  classes: Named[];
+  subjects: Named[];
+}
+
+export interface Section extends Named {
+  class_name: string;
+  student_count: number;
+  assignments: { id: string; subject: string; teacher: string }[];
+}
+
+export interface StudentSummary {
+  id: string;
+  admission_number: string;
+  full_name: string;
+  date_of_birth: string;
+  class_name: string | null;
+  section_name: string | null;
+}
+
+export interface StudentPage {
+  total: number;
+  students: StudentSummary[];
+}
+
+export interface Guardian {
+  id: string;
+  full_name: string;
+  relationship: string;
+  phone: string | null;
+  email: string | null;
+  access: "none" | "invited" | "active";
+}
+
+export interface Consent {
+  id: number;
+  guardian_name: string;
+  purpose: string;
+  version: string;
+  action: "given" | "withdrawn";
+  decided_on: string;
+  recorded_by_email: string;
+  can_withdraw: boolean;
+}
+
+export interface Student extends StudentSummary {
+  guardians: Guardian[];
+  enrolments: { year: string; is_current: boolean; class_name: string; section_name: string }[];
+  consents: Consent[];
+}
+
+export interface ImportIssue {
+  row: number;
+  message: string;
+}
+
+export interface ImportReport {
+  student_count: number;
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+}
+
+export interface AssignedSection {
+  id: string;
+  class_name: string;
+  section_name: string;
+  subjects: string[];
+  student_count: number;
+}
+
+export interface Child {
+  id: string;
+  full_name: string;
+  admission_number: string;
+  year: string | null;
+  class_name: string | null;
+  section_name: string | null;
+}
+
 export type SignInResult =
   | { status: "signed_in"; access_token: string }
   | { status: "code_required" | "setup_required"; challenge: string };
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string | undefined;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -70,12 +166,13 @@ export function whenSessionEnds(callback: () => void) {
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = {};
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isFile = body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = isFile ? "text/csv" : "application/json";
   try {
     return await fetch(`/api/v1${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || isFile ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "Cannot reach EduSmart AI. Check your connection and try again.");
@@ -85,8 +182,8 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
 async function read<T>(response: Response): Promise<T> {
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
   const detail = (await response.json().catch(() => null))?.detail;
-  const message = Array.isArray(detail) ? detail[0]?.msg : detail;
-  throw new ApiError(response.status, message ?? "Something went wrong. Try again.");
+  const message = Array.isArray(detail) ? detail[0]?.msg?.replace("Value error, ", "") : (detail?.message ?? detail);
+  throw new ApiError(response.status, message ?? "Something went wrong. Try again.", detail?.code);
 }
 
 /** Shared, so requests that expire together use the session cookie only once. */
@@ -108,7 +205,7 @@ export async function publicPost<T>(path: string, body?: unknown): Promise<T> {
   return read<T>(await send("POST", path, body));
 }
 
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function sendSignedIn(method: string, path: string, body?: unknown): Promise<Response> {
   let response = await send(method, path, body);
   if (response.status === 401 && (await refreshSession())) {
     response = await send(method, path, body);
@@ -117,7 +214,22 @@ export async function request<T>(method: string, path: string, body?: unknown): 
     setAccessToken(null);
     onSessionEnd();
   }
-  return read<T>(response);
+  return response;
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return read<T>(await sendSignedIn(method, path, body));
+}
+
+export async function download(path: string, fileName: string): Promise<void> {
+  const response = await sendSignedIn("GET", path);
+  if (!response.ok) await read(response);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export function errorText(error: unknown): string {

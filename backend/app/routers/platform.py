@@ -38,7 +38,7 @@ async def _invite_admin(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "A platform admin cannot be the admin of a school."
         )
-    invited = await identity.invite(
+    _, token = await identity.invite(
         db,
         scope="platform",
         actor_id=current.user.id,
@@ -47,7 +47,7 @@ async def _invite_admin(
         full_name=full_name,
         role=Role.SCHOOL_ADMIN,
     )
-    if invited is None:
+    if token is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This person is already in the school.")
     await audit.record(
         db,
@@ -58,7 +58,7 @@ async def _invite_admin(
         details={"email": email, "role": Role.SCHOOL_ADMIN},
     )
     await db.commit()
-    return await mailer.send_invite(email, school.name, invited[1])
+    return await mailer.send_invite(email, school.name, token)
 
 
 @router.get("")

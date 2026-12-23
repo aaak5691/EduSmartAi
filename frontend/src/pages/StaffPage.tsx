@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { errorText, request, ROLE_NAMES } from "../api";
-import type { Role, Staff } from "../api";
+import { errorText, request, STAFF_ROLE_NAMES } from "../api";
+import type { Staff, StaffRole } from "../api";
 import { ActionForm, Alert, Field, useAction } from "../ui";
 
 function RoleOptions() {
-  return Object.entries(ROLE_NAMES).map(([role, name]) => (
+  return Object.entries(STAFF_ROLE_NAMES).map(([role, name]) => (
     <option key={role} value={role}>
       {name}
     </option>
@@ -59,7 +59,7 @@ export function StaffPage({ reloadMe }: { reloadMe: () => Promise<void> }) {
                 value={member.role}
                 disabled={change.busy}
                 onChange={(event) => {
-                  const role = event.target.value as Role;
+                  const role = event.target.value as StaffRole;
                   update(() => request("PATCH", `/staff/${member.id}`, { role }));
                 }}
               >
@@ -98,9 +98,12 @@ export function StaffPage({ reloadMe }: { reloadMe: () => Promise<void> }) {
           submit="Send invite"
           onSubmit={async (values, form) => {
             setNotice(null);
-            const result = await request<{ email_sent: boolean }>("POST", "/staff", values);
+            const result = await request<{ staff: Staff; email_sent: boolean }>("POST", "/staff", values);
             await load();
-            if (result.email_sent) {
+            if (result.staff.status === "active") {
+              form.reset();
+              setNotice(`${values.email} already had a parent account and has joined the staff.`);
+            } else if (result.email_sent) {
               form.reset();
               setNotice(`Invite sent to ${values.email}.`);
             } else {

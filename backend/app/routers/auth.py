@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, HTTPException, Response, status
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit, identity, mailer
@@ -11,6 +11,7 @@ from app.config import settings
 from app.database import Db, session_factory, set_context
 from app.deps import ClientIp, SignedInUser
 from app.models import (
+    Guardian,
     Membership,
     MembershipStatus,
     RecoveryCode,
@@ -367,13 +368,22 @@ async def sign_out(
 
 
 @router.get("/me")
-async def me(current: SignedInUser) -> Me:
+async def me(current: SignedInUser, db: Db) -> Me:
+    has_children = current.membership is not None and await db.scalar(
+        select(
+            exists().where(
+                Guardian.school_id == current.school_id,
+                Guardian.membership_id == current.membership.id,
+            )
+        )
+    )
     return Me(
         email=current.user.email,
         is_platform_admin=current.user.is_platform_admin,
         school=SchoolSummary.model_validate(current.school) if current.school else None,
         role=current.membership.role if current.membership else None,
         permissions=sorted(current.permissions),
+        has_children=bool(has_children),
         schools=[SchoolSummary.model_validate(school) for school in current.schools],
     )
 
