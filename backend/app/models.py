@@ -38,6 +38,12 @@ class TokenPurpose(enum.StrEnum):
     RESET = "reset"
 
 
+class AttendanceStatus(enum.StrEnum):
+    PRESENT = "present"
+    ABSENT = "absent"
+    LATE = "late"
+
+
 class Base(DeclarativeBase):
     # RETURNING would need SELECT rights on rows the current scope may only insert.
     __mapper_args__ = {"eager_defaults": False}
@@ -46,11 +52,18 @@ class Base(DeclarativeBase):
 
 class School(Base):
     __tablename__ = "schools"
+    __table_args__ = (
+        CheckConstraint(
+            "attendance_threshold BETWEEN 0 AND 100", name="ck_schools_attendance_threshold"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     name: Mapped[str]
     board: Mapped[str]
     timezone: Mapped[str]
+    # Students below this attendance percentage are highlighted.
+    attendance_threshold: Mapped[int] = mapped_column(default=75, server_default="75")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -332,3 +345,75 @@ class Consent(Base):
     recorded_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     recorded_by_email: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Holiday(Base):
+    """For the whole school, or only for the classes listed in holiday_classes."""
+
+    __tablename__ = "holidays"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_holidays_school_id"),
+        CheckConstraint("ends_on >= starts_on", name="ck_holidays_dates"),
+        Index("ix_holidays_school_id_starts_on", "school_id", "starts_on"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    name: Mapped[str]
+    starts_on: Mapped[date]
+    ends_on: Mapped[date]
+    whole_school: Mapped[bool]
+
+
+class HolidayClass(Base):
+    __tablename__ = "holiday_classes"
+    __table_args__ = (
+        UniqueConstraint("holiday_id", "class_id", name="uq_holiday_classes"),
+        _school_fk(["holiday_id"], "holidays", ["id"]),
+        _school_fk(["class_id"], "classes", ["id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    holiday_id: Mapped[uuid.UUID]
+    class_id: Mapped[uuid.UUID]
+
+
+class AttendanceSession(Base):
+    """One section's attendance for one day."""
+
+    __tablename__ = "attendance_sessions"
+    __table_args__ = (
+        UniqueConstraint("section_id", "day", name="uq_attendance_sessions_section_day"),
+        UniqueConstraint("school_id", "day", "id", name="uq_attendance_sessions_school_day_id"),
+        _school_fk(["section_id"], "sections", ["id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    section_id: Mapped[uuid.UUID]
+    day: Mapped[date]
+    saved_by_email: Mapped[str]
+    saved_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class AttendanceRecord(Base):
+    """The day is repeated here, so the database allows one record per student per day."""
+
+    __tablename__ = "attendance_records"
+    __table_args__ = (
+        UniqueConstraint("student_id", "day", name="uq_attendance_records_student_day"),
+        CheckConstraint(
+            "status IN ('present', 'absent', 'late')", name="ck_attendance_records_status"
+        ),
+        _school_fk(["day", "session_id"], "attendance_sessions", ["day", "id"]),
+        _school_fk(["student_id"], "students", ["id"]),
+        Index("ix_attendance_records_session_id", "session_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    session_id: Mapped[uuid.UUID]
+    student_id: Mapped[uuid.UUID]
+    day: Mapped[date]
+    status: Mapped[str]

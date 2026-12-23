@@ -1,6 +1,8 @@
 import { Link, Route, Routes, useParams } from "react-router-dom";
 import type { AssignedSection, Child } from "../api";
 import { Alert, useLoad } from "../ui";
+import { ChildAttendance } from "./ChildAttendance";
+import { DayPage, MonthPage } from "./SectionAttendance";
 
 function ClassList() {
   const { data, error } = useLoad<AssignedSection[]>("/my/sections");
@@ -16,9 +18,13 @@ function ClassList() {
               <Link to={section.id}>
                 {section.class_name} {section.section_name}
               </Link>
-              <span className="muted">{section.subjects.join(", ")}</span>
+              <span className="muted">
+                {section.subjects.join(", ")}. Students: {section.student_count}
+              </span>
             </div>
-            <span className="muted">Students: {section.student_count}</span>
+            <Link className="button" to={`${section.id}/attendance`}>
+              Take attendance
+            </Link>
           </li>
         ))}
       </ul>
@@ -39,6 +45,14 @@ function ClassStudents() {
         <Link to="/my-classes">All my classes</Link>
       </p>
       <h1>{section ? `${section.class_name} ${section.section_name}` : "Class"}</h1>
+      <div className="toolbar">
+        <Link className="button" to="attendance">
+          Take attendance
+        </Link>
+        <Link className="button" to="month">
+          Monthly summary
+        </Link>
+      </div>
       {error && <Alert>{error}</Alert>}
       {data?.length === 0 && <p>No students in this section yet.</p>}
       <ul className="list">
@@ -60,11 +74,13 @@ export function MyClasses() {
     <Routes>
       <Route index element={<ClassList />} />
       <Route path=":id" element={<ClassStudents />} />
+      <Route path=":id/attendance" element={<DayPage back="/my-classes" />} />
+      <Route path=":id/month" element={<MonthPage back="/my-classes" />} />
     </Routes>
   );
 }
 
-export function MyChildren() {
+function ChildList() {
   const { data, error } = useLoad<Child[]>("/my/children");
   return (
     <>
@@ -75,7 +91,7 @@ export function MyChildren() {
         {data?.map((child) => (
           <li key={child.id}>
             <div>
-              <strong>{child.full_name}</strong>
+              <Link to={child.id}>{child.full_name}</Link>
               <span className="muted">Admission number {child.admission_number}</span>
             </div>
             <span>
@@ -85,5 +101,14 @@ export function MyChildren() {
         ))}
       </ul>
     </>
+  );
+}
+
+export function MyChildren() {
+  return (
+    <Routes>
+      <Route index element={<ChildList />} />
+      <Route path=":id" element={<ChildAttendance />} />
+    </Routes>
   );
 }

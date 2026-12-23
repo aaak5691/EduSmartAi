@@ -248,7 +248,7 @@ async def rename_section(
 async def delete_section(section_id: uuid.UUID, current: Manager, db: Db) -> None:
     section, school_class, year = await find_section(db, current.school_id, section_id)
     await db.delete(section)
-    await flush_or_conflict(db, "This section has students or teachers, so it cannot be deleted.")
+    await flush_or_conflict(db, "This section is in use, so it cannot be deleted.")
     await record_change(
         db,
         current,

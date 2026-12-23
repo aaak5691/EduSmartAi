@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.models import MembershipStatus, Role
+from app.models import AttendanceStatus, MembershipStatus, Role
 
 
 def _known_timezone(value: str) -> str:
@@ -423,3 +423,101 @@ class Child(Output):
     year: str | None
     class_name: str | None
     section_name: str | None
+
+
+class HolidayCreate(Input):
+    """Without classes, the holiday is for the whole school."""
+
+    name: Label
+    starts_on: date
+    ends_on: date
+    class_ids: Annotated[set[uuid.UUID], Field(max_length=200)] = set()
+
+    @model_validator(mode="after")
+    def check_dates(self) -> Self:
+        if not 0 <= (self.ends_on - self.starts_on).days <= 100:
+            raise ValueError("The last day must be within 100 days after the first day")
+        return self
+
+
+class HolidayOut(Output):
+    id: uuid.UUID
+    name: str
+    starts_on: date
+    ends_on: date
+    whole_school: bool
+    classes: list[str]
+
+
+class AttendanceSettings(Input):
+    threshold: Annotated[int, Field(ge=0, le=100)]
+
+
+class AttendanceMark(Input):
+    student_id: uuid.UUID
+    status: AttendanceStatus
+
+
+class AttendanceSave(Input):
+    day: date
+    marks: Annotated[list[AttendanceMark], Field(min_length=1, max_length=500)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+class SheetStudent(SectionStudent):
+    status: AttendanceStatus | None
+
+
+class AttendanceSheet(Output):
+    section: str
+    day: date
+    today: date
+    holiday: str | None
+    can_edit: bool
+    needs_reason: bool
+    saved_at: datetime | None
+    saved_by_email: str | None
+    students: list[SheetStudent]
+
+
+class UnmarkedSection(Output):
+    id: uuid.UUID
+    section: str
+    teachers: list[str]
+
+
+class TodayOverview(Output):
+    day: date
+    marked: int
+    on_holiday: int
+    unmarked: list[UnmarkedSection]
+
+
+class AttendanceTotals(Output):
+    present: int
+    absent: int
+    late: int
+    percentage: float | None
+
+
+class StudentMonth(SectionStudent, AttendanceTotals):
+    below_threshold: bool
+
+
+class SectionMonth(Output):
+    section: str
+    month: str
+    threshold: int
+    students: list[StudentMonth]
+
+
+class ChildDay(Output):
+    day: date
+    status: AttendanceStatus | Literal["holiday"]
+    holiday: str | None
+
+
+class ChildMonth(AttendanceTotals):
+    full_name: str
+    month: str
+    days: list[ChildDay]
