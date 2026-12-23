@@ -313,3 +313,150 @@ legend {
   padding: 0 0.25rem;
   font-weight: 600;
 }
+
+.months {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.mark {
+  min-width: 4.75rem;
+}
+
+.mark[aria-pressed="true"] {
+  color: #fff;
+}
+
+.mark.absent[aria-pressed="true"] {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.mark.late[aria-pressed="true"] {
+  background: #805300;
+  border-color: #805300;
+}
+
+.sheet li {
+  flex-wrap: nowrap;
+  padding: 0.5rem 0.75rem;
+}
+
+.sheet .actions {
+  flex-wrap: nowrap;
+}
+
+/* Saving stays in reach of the thumb on a long class list. */
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  padding: 0.75rem 0;
+  background: var(--ground);
+  border-top: 1px solid var(--line);
+}
+
+.save-bar p {
+  margin: 0 0 0.5rem;
+}
+
+.save-bar button {
+  width: 100%;
+}
+
+.table {
+  overflow-x: auto;
+  margin-bottom: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 0.5rem 0.6rem;
+  text-align: right;
+  border-top: 1px solid var(--line);
+}
+
+thead th {
+  border-top: 0;
+}
+
+th:first-child {
+  text-align: left;
+}
+
+tbody th {
+  font-weight: 400;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 30rem) {
+  .table:not(:has(.calendar)) :is(th, td) {
+    padding: 0.5rem 0.3rem;
+  }
+
+  .table thead th {
+    font-size: 0.75rem;
+  }
+
+  .table tbody th {
+    max-width: 8.5rem;
+  }
+}
+
+tr.low {
+  background: #fbeceb;
+}
+
+.low-note {
+  display: block;
+  color: #7d1c16;
+  font-weight: 600;
+}
+
+.calendar {
+  table-layout: fixed;
+}
+
+.calendar th,
+.calendar td {
+  height: 3.25rem;
+  padding: 0.2rem;
+  text-align: center;
+  font-weight: 400;
+}
+
+.calendar thead th {
+  height: auto;
+}
+
+.calendar small {
+  display: block;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.calendar .present {
+  background: #e5f3f0;
+}
+
+.calendar .absent {
+  background: #f7d9d6;
+}
+
+.calendar .late {
+  background: #fbeccb;
+}
+
+.calendar .holiday {
+  background: #e3e8f4;
+}

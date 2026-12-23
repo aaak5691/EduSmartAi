@@ -162,6 +162,28 @@ export function formatDate(day: string) {
   return new Date(`${day}T00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
+/** Moves through months written as 2026-09. */
+export function MonthPicker({ month, onChange }: { month: string; onChange: (month: string) => void }) {
+  const [year, number] = month.split("-").map(Number);
+  function move(by: number) {
+    const moved = new Date(Date.UTC(year, number - 1 + by, 1));
+    onChange(moved.toISOString().slice(0, 7));
+  }
+  return (
+    <div className="months">
+      <button type="button" className="secondary" aria-label="Previous month" onClick={() => move(-1)}>
+        Previous
+      </button>
+      <strong role="status">
+        {new Date(year, number - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+      </strong>
+      <button type="button" className="secondary" aria-label="Next month" onClick={() => move(1)}>
+        Next
+      </button>
+    </div>
+  );
+}
+
 export function ActionForm({
   submit,
   onSubmit,

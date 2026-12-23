@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { request, ROLE_NAMES } from "../api";
 import type { AuditEvent, Role } from "../api";
-import { Alert, useAction } from "../ui";
+import { Alert, formatDate, useAction } from "../ui";
 
 const PAGE_SIZE = 50;
 
 const role = (value: string) => ROLE_NAMES[value as Role] ?? value;
+
+const because = (d: Record<string, string>) => (d.reason ? `. Reason: ${d.reason}` : "");
 
 const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> = {
   "auth.signed_in": () => "Signed in",
@@ -45,6 +47,13 @@ const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> 
   "guardian.removed": (d) => `Removed a guardian from student ${d.admission_number}`,
   "guardian.invited": (d) => `Gave ${d.email} parent access, student ${d.admission_number}`,
   "guardian.access_stopped": (d) => `Stopped parent access of ${d.email}, student ${d.admission_number}`,
+  "holiday.created": (d) => `Added the holiday ${d.name}, ${formatDate(d.from)} to ${formatDate(d.to)}`,
+  "holiday.deleted": (d) => `Deleted the holiday ${d.name}, ${formatDate(d.from)} to ${formatDate(d.to)}`,
+  "attendance.threshold_changed": (d) => `Changed the attendance limit from ${d.from}% to ${d.to}%`,
+  "attendance.marked": (d) =>
+    `Marked ${d.section} for ${formatDate(d.day)}: ${d.present} present, ${d.absent} absent, ${d.late} late${because(d)}`,
+  "attendance.corrected": (d) =>
+    `Changed attendance of student ${d.admission_number} on ${formatDate(d.day)} from ${d.from ?? "not marked"} to ${d.to}${because(d)}`,
   "consent.given": (d) => `Recorded consent for ${d.purpose}, student ${d.admission_number}`,
   "consent.withdrawn": (d) => `Recorded withdrawn consent for ${d.purpose}, student ${d.admission_number}`,
 };

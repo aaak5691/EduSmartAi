@@ -6,6 +6,7 @@ from fastapi import APIRouter, FastAPI
 from app.database import check_database_role, engine
 from app.routers import (
     academics,
+    attendance,
     audit_events,
     auth,
     mine,
@@ -33,6 +34,7 @@ for module in (
     academics,
     student_import,
     students,
+    attendance,
     mine,
     audit_events,
 ):

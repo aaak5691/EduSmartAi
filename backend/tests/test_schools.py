@@ -167,6 +167,10 @@ OTHER_SCHOOL_ROWS = {
     "student_guardians": "school_id = :school",
     "enrolments": "school_id = :school",
     "consents": "school_id = :school",
+    "holidays": "school_id = :school",
+    "holiday_classes": "school_id = :school",
+    "attendance_sessions": "school_id = :school",
+    "attendance_records": "school_id = :school",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -186,6 +190,10 @@ UPDATES = {
     "student_guardians": "relationship = 'x'",
     "enrolments": "section_id = section_id",
     "consents": "action = 'withdrawn'",
+    "holidays": "name = 'x'",
+    "holiday_classes": "class_id = class_id",
+    "attendance_sessions": "saved_by_email = 'x'",
+    "attendance_records": "status = 'absent'",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -217,9 +225,24 @@ INSERTS = {
     "consents": "(school_id, student_id, guardian_id, purpose, version, action, decided_on,"
     " recorded_by_user_id, recorded_by_email)"
     " VALUES (:school, :user, :user, 'x', 'x', 'given', '2026-01-01', :user, 'x')",
+    "holidays": "(id, school_id, name, starts_on, ends_on, whole_school)"
+    " VALUES (:id, :school, 'x', '2026-01-01', '2026-01-01', true)",
+    "holiday_classes": "(id, school_id, holiday_id, class_id) VALUES (:id, :school, :id, :id)",
+    "attendance_sessions": "(id, school_id, section_id, day, saved_by_email)"
+    " VALUES (:id, :school, :id, '2026-01-01', 'x')",
+    "attendance_records": "(id, school_id, session_id, student_id, day, status)"
+    " VALUES (:id, :school, :id, :id, '2026-01-01', 'present')",
 }
 # The web app may delete these within its own school. Every other table refuses.
-DELETABLE = {"classes", "subjects", "sections", "teacher_assignments", "student_guardians"}
+DELETABLE = {
+    "classes",
+    "subjects",
+    "sections",
+    "teacher_assignments",
+    "student_guardians",
+    "holidays",
+    "holiday_classes",
+}
 
 
 def test_every_table_is_covered_by_the_isolation_test() -> None:
@@ -240,6 +263,23 @@ async def fill_every_table(world: World, school: SchoolFixture) -> None:
         purpose="Photos",
         version="1",
         decided_on="2026-01-01",
+    )
+    await call(
+        records.client,
+        "PUT",
+        f"/attendance/sections/{records.section}/day",
+        day="2026-04-01",
+        marks=[{"student_id": student, "status": "present"}],
+        reason="Marked on paper",
+    )
+    await call(
+        records.client,
+        "POST",
+        "/attendance/holidays",
+        name="Trip",
+        starts_on="2026-04-02",
+        ends_on="2026-04-02",
+        class_ids=[records.class_id],
     )
 
 
@@ -297,6 +337,17 @@ async def test_database_refuses_another_schools_rows(
 async def test_without_a_school_context_nothing_is_visible(world: World, table: str) -> None:
     async with session_factory() as db:
         assert await db.scalar(text(f"SELECT count(*) FROM {table}")) == 0
+
+
+async def test_a_school_cannot_change_another_schools_threshold(world: World) -> None:
+    ours, theirs = await world.make_school(), await world.make_school()
+    async with session_factory() as db:
+        await set_context(db, "school", school_id=uuid.UUID(ours.id))
+        result = await db.execute(
+            text("UPDATE schools SET attendance_threshold = 1 WHERE id = :id"),
+            {"id": uuid.UUID(theirs.id)},
+        )
+        assert result.rowcount == 0
 
 
 async def test_context_does_not_reach_the_next_transaction(world: World) -> None:

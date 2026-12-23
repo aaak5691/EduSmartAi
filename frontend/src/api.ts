@@ -136,6 +136,59 @@ export interface Child {
   section_name: string | null;
 }
 
+export type AttendanceStatus = "present" | "absent" | "late";
+
+export interface AttendanceSheet {
+  section: string;
+  day: string;
+  today: string;
+  holiday: string | null;
+  can_edit: boolean;
+  needs_reason: boolean;
+  saved_at: string | null;
+  saved_by_email: string | null;
+  students: { id: string; admission_number: string; full_name: string; status: AttendanceStatus | null }[];
+}
+
+export interface AttendanceTotals {
+  present: number;
+  absent: number;
+  late: number;
+  percentage: number | null;
+}
+
+export interface SectionMonth {
+  section: string;
+  month: string;
+  threshold: number;
+  students: (AttendanceTotals & {
+    id: string;
+    admission_number: string;
+    full_name: string;
+    below_threshold: boolean;
+  })[];
+}
+
+export interface TodayOverview {
+  day: string;
+  marked: number;
+  on_holiday: number;
+  unmarked: { id: string; section: string; teachers: string[] }[];
+}
+
+export interface Holiday extends Named {
+  starts_on: string;
+  ends_on: string;
+  whole_school: boolean;
+  classes: string[];
+}
+
+export interface ChildMonth extends AttendanceTotals {
+  full_name: string;
+  month: string;
+  days: { day: string; status: AttendanceStatus | "holiday"; holiday: string | null }[];
+}
+
 export type SignInResult =
   | { status: "signed_in"; access_token: string }
   | { status: "code_required" | "setup_required"; challenge: string };

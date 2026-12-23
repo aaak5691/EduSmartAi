@@ -3,6 +3,7 @@ import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { errorText, publicPost, refreshSession, request, ROLE_NAMES, setAccessToken, whenSessionEnds } from "./api";
 import type { Me } from "./api";
 import { AcceptInvite, ForgotPassword, ResetPassword } from "./pages/LinkPages";
+import { Attendance } from "./pages/Attendance";
 import { AuditLog } from "./pages/AuditLog";
 import { MyChildren, MyClasses } from "./pages/Mine";
 import { Schools } from "./pages/Schools";
@@ -21,6 +22,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
     ...(can("students.view")
       ? [{ path: "/students", name: "Students", element: <Students canEdit={can("students.manage")} /> }]
       : []),
+    ...(can("attendance.manage") ? [{ path: "/attendance", name: "Attendance", element: <Attendance /> }] : []),
     ...(can("academics.manage") ? [{ path: "/setup", name: "Setup", element: <Setup /> }] : []),
     ...(can("staff.manage") ? [{ path: "/staff", name: "Staff", element: <StaffPage reloadMe={reload} /> }] : []),
     ...(can("audit.view") ? [{ path: "/activity", name: "Activity log", element: <AuditLog /> }] : []),

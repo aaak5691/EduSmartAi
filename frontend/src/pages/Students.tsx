@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, Route, Routes, useNavigate } from "react-router-dom";
 import { ApiError, request } from "../api";
 import type { Academics, Guardian, Section, StudentPage } from "../api";
-import { ActionForm, Alert, Field, Select, useAction, useLoad } from "../ui";
+import { ActionForm, Alert, Field, Select, useLoad } from "../ui";
 import { ImportStudents } from "./ImportStudents";
 import { MoveUp } from "./MoveUp";
 import { StudentRecord } from "./StudentRecord";
@@ -188,7 +188,6 @@ function AddStudent() {
   const { sections, error } = useCurrentSections();
   const [secondGuardian, setSecondGuardian] = useState(false);
   const [duplicate, setDuplicate] = useState<string | null>(null);
-  const { error: saveError, run } = useAction();
 
   return (
     <>
@@ -196,7 +195,7 @@ function AddStudent() {
         <Link to="/students">All students</Link>
       </p>
       <h1>Add a student</h1>
-      {(error ?? saveError) && <Alert>{error ?? saveError}</Alert>}
+      {error && <Alert>{error}</Alert>}
       {sections?.length === 0 && (
         <p>
           Add a section under <Link to="/setup">Setup</Link> first.
@@ -207,25 +206,23 @@ function AddStudent() {
         <div onChange={() => setDuplicate(null)}>
           <ActionForm
             submit={duplicate ? "Add anyway" : "Add student"}
-            onSubmit={(values) =>
-              run(async () => {
-                const prefixes = secondGuardian ? ["g1_", "g2_"] : ["g1_"];
-                try {
-                  const { id } = await request<{ id: string }>("POST", "/students", {
-                    full_name: values.full_name,
-                    admission_number: values.admission_number,
-                    date_of_birth: values.date_of_birth,
-                    section_id: values.section_id,
-                    guardians: prefixes.map((prefix) => guardianFrom(values, prefix)),
-                    allow_duplicate: duplicate !== null,
-                  });
-                  navigate(`/students/${id}`);
-                } catch (caught) {
-                  if (!(caught instanceof ApiError && caught.code === "possible_duplicate")) throw caught;
-                  setDuplicate(caught.message);
-                }
-              })
-            }
+            onSubmit={async (values) => {
+              const prefixes = secondGuardian ? ["g1_", "g2_"] : ["g1_"];
+              try {
+                const { id } = await request<{ id: string }>("POST", "/students", {
+                  full_name: values.full_name,
+                  admission_number: values.admission_number,
+                  date_of_birth: values.date_of_birth,
+                  section_id: values.section_id,
+                  guardians: prefixes.map((prefix) => guardianFrom(values, prefix)),
+                  allow_duplicate: duplicate !== null,
+                });
+                navigate(`/students/${id}`);
+              } catch (caught) {
+                if (!(caught instanceof ApiError && caught.code === "possible_duplicate")) throw caught;
+                setDuplicate(caught.message);
+              }
+            }}
           >
             <StudentFields />
             <Select label="Section" name="section_id">

@@ -67,6 +67,12 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - Parents see the children whose guardian record is linked to their account (`guardians.membership_id`). Staff can be parents too.
 - The activity log names students by admission number only, because its entries cannot be erased.
 
+## Attendance rules
+
+- There is one record per student per day. The database enforces it.
+- Teachers mark and correct their assigned sections on the same day, by the school's timezone. After that, only an admin can, with a reason. Every change is in the activity log.
+- Percentage is present plus late days, divided by marked days. Holidays and unmarked days are left out, including days that became a holiday after they were marked.
+
 ## Hosting
 
 Serve the frontend and `/api` from the same address, for example with a rewrite rule. The session cookie is not sent across sites.
