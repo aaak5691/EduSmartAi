@@ -1,22 +1,26 @@
-"""US-2.2 a teacher's own sections US-2.7 a parent's own children,
-and US-3.6 their attendance."""
+"""US-2.2 a teacher's own sections, US-2.7 a parent's own children, US-3.6 their attendance
+and US-4.7 their fees."""
 
 import uuid
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import Select, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.calendar_months import HolidayCalendar, Month, MonthQuery, totals
 from app.database import Db
 from app.deps import CurrentUser, SignedInUser, require
+from app.fees import balances, load_dues, load_payments, load_receipt
 from app.models import (
     AcademicYear,
     AttendanceRecord,
     Enrolment,
     Guardian,
+    Invoice,
+    Payment,
     SchoolClass,
     Section,
     Student,
@@ -25,8 +29,17 @@ from app.models import (
     TeacherAssignment,
 )
 from app.permissions import Permission
+from app.receipts import receipt_response
 from app.school_records import natural_key, school_today
-from app.schemas import AssignedSection, Child, ChildDay, ChildMonth, SectionStudent
+from app.schemas import (
+    AssignedSection,
+    Child,
+    ChildDay,
+    ChildFeeAccount,
+    ChildMonth,
+    PaymentEntry,
+    SectionStudent,
+)
 
 router = APIRouter(prefix="/my", tags=["mine"])
 
@@ -150,11 +163,7 @@ async def list_my_children(current: SignedInUser, db: Db) -> list[Child]:
     ]
 
 
-@router.get("/children/{student_id}/attendance")
-async def get_child_month(
-    student_id: uuid.UUID, current: SignedInUser, db: Db, month: MonthQuery = None
-) -> ChildMonth:
-    """Days that are neither marked nor a holiday are left out."""
+async def _find_child(db: AsyncSession, current: CurrentUser, student_id: uuid.UUID) -> Student:
     child = None
     if current.membership:
         child = await db.scalar(
@@ -166,6 +175,15 @@ async def get_child_month(
         )
     if child is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Student not found.")
+    return child
+
+
+@router.get("/children/{student_id}/attendance")
+async def get_child_month(
+    student_id: uuid.UUID, current: SignedInUser, db: Db, month: MonthQuery = None
+) -> ChildMonth:
+    """Days that are neither marked nor a holiday are left out."""
+    child = await _find_child(db, current, student_id)
     assert current.school
     period = Month.parse(month, school_today(current.school))
     holidays = await HolidayCalendar.load(db, current.school_id, period.first, period.last)
@@ -211,4 +229,37 @@ async def get_child_month(
     count = totals(day.status for day in days)
     return ChildMonth(
         full_name=child.full_name, month=period.name, days=days, **count.model_dump()
+    )
+
+
+@router.get("/children/{student_id}/fees")
+async def get_child_fees(student_id: uuid.UUID, current: SignedInUser, db: Db) -> ChildFeeAccount:
+    """Leaves out staff names and the reasons they wrote."""
+    child = await _find_child(db, current, student_id)
+    assert current.school
+    today = school_today(current.school)
+    dues = await load_dues(db, current.school_id, Invoice.student_id == student_id)
+    balance, overdue = balances(dues, today)
+    payments = await load_payments(db, current.school_id, Payment.student_id == student_id)
+    return ChildFeeAccount(
+        full_name=child.full_name,
+        admission_number=child.admission_number,
+        balance=balance,
+        overdue=overdue,
+        dues=[due.output(today) for due in dues],
+        payments=[
+            PaymentEntry(**entry.model_dump(include=set(PaymentEntry.model_fields)))
+            for entry, _ in payments
+        ],
+    )
+
+
+@router.get("/children/{student_id}/receipts/{payment_id}")
+async def get_child_receipt(
+    student_id: uuid.UUID, payment_id: uuid.UUID, current: SignedInUser, db: Db
+) -> Response:
+    await _find_child(db, current, student_id)
+    assert current.school
+    return await receipt_response(
+        await load_receipt(db, current.school, payment_id, Payment.student_id == student_id)
     )

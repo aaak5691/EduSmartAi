@@ -64,7 +64,7 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 
 - Admins change student records. Accountants read them. Platform admins cannot open them.
 - Teachers see the students of the sections they are assigned to in the current year.
-- Parents see the children whose guardian record is linked to their account (`guardians.membership_id`). Staff can be parents too.
+- Parents see the attendance, dues and receipts of the children whose guardian record is linked to their account (`guardians.membership_id`). Staff can be parents too.
 - The activity log names students by admission number only, because its entries cannot be erased.
 
 ## Attendance rules
@@ -72,6 +72,18 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - There is one record per student per day. The database enforces it.
 - Teachers mark and correct their assigned sections on the same day, by the school's timezone. After that, only an admin can, with a reason. Every change is in the activity log.
 - Percentage is present plus late days, divided by marked days. Holidays and unmarked days are left out, including days that became a holiday after they were marked.
+
+## Fee rules
+
+- Accountants set fees, create dues, record payments and reverse them. Admins can too, and only admins give or withdraw concessions.
+- A fee structure with dues is never changed. Saving it again makes a new version for later dues.
+- A student gets each instalment number once a year, even after the structure is replaced or the student changes class. The database enforces it.
+- Amounts are exact decimals (`numeric(12, 2)`), sent to the browser as text.
+- What is left to pay is always worked out from the due, its concessions and its payments (`app/fees.py`). It is not stored.
+- The web app's database role can only add dues and payments, not change or delete them. A reversal is a new payment row with a negative amount.
+- Receipts are numbered per school and academic year. The number is taken in the same transaction as the payment, so there are no gaps.
+- Payments fill the oldest due date first, and cannot be more than what is left to pay.
+- Receipts are drawn with the Noto fonts in `backend/app/fonts` (SIL Open Font License), which cover English and nine Indian scripts.
 
 ## Hosting
 

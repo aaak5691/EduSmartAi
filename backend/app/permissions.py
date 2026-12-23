@@ -12,6 +12,10 @@ class Permission(enum.StrEnum):
     SECTIONS_VIEW_ASSIGNED = "sections.view_assigned"
     ATTENDANCE_MANAGE = "attendance.manage"
     ATTENDANCE_MARK_ASSIGNED = "attendance.mark_assigned"
+    FEES_VIEW = "fees.view"
+    FEES_MANAGE = "fees.manage"
+    FEES_RECORD_PAYMENT = "fees.record_payment"
+    FEES_GIVE_CONCESSION = "fees.give_concession"
     PLATFORM_MANAGE_SCHOOLS = "platform.manage_schools"
 
 
@@ -24,9 +28,22 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.STUDENTS_VIEW,
             Permission.STUDENTS_MANAGE,
             Permission.ATTENDANCE_MANAGE,
+            Permission.FEES_VIEW,
+            Permission.FEES_MANAGE,
+            Permission.FEES_RECORD_PAYMENT,
+            Permission.FEES_GIVE_CONCESSION,
         }
     ),
-    Role.ACCOUNTANT: frozenset({Permission.STUDENTS_VIEW}),
+    # Accountants cannot give concessions, so nobody can both reduce a fee and hide the cash,
+    # except an admin, whose every change is in the activity log.
+    Role.ACCOUNTANT: frozenset(
+        {
+            Permission.STUDENTS_VIEW,
+            Permission.FEES_VIEW,
+            Permission.FEES_MANAGE,
+            Permission.FEES_RECORD_PAYMENT,
+        }
+    ),
     Role.TEACHER: frozenset(
         {Permission.SECTIONS_VIEW_ASSIGNED, Permission.ATTENDANCE_MARK_ASSIGNED}
     ),

@@ -2,6 +2,7 @@ import { Link, Route, Routes, useParams } from "react-router-dom";
 import type { AssignedSection, Child } from "../api";
 import { Alert, useLoad } from "../ui";
 import { ChildAttendance } from "./ChildAttendance";
+import { ChildFees } from "./FeeAccount";
 import { DayPage, MonthPage } from "./SectionAttendance";
 
 function ClassList() {
@@ -91,12 +92,20 @@ function ChildList() {
         {data?.map((child) => (
           <li key={child.id}>
             <div>
-              <Link to={child.id}>{child.full_name}</Link>
+              <strong>{child.full_name}</strong>
+              <span>
+                {child.class_name ? `${child.class_name} ${child.section_name}, ${child.year}` : "No class this year"}
+              </span>
               <span className="muted">Admission number {child.admission_number}</span>
             </div>
-            <span>
-              {child.class_name ? `${child.class_name} ${child.section_name}, ${child.year}` : "No class this year"}
-            </span>
+            <div className="actions">
+              <Link className="button" to={child.id} aria-label={`Attendance of ${child.full_name}`}>
+                Attendance
+              </Link>
+              <Link className="button" to={`${child.id}/fees`} aria-label={`Fees of ${child.full_name}`}>
+                Fees
+              </Link>
+            </div>
           </li>
         ))}
       </ul>
@@ -109,6 +118,7 @@ export function MyChildren() {
     <Routes>
       <Route index element={<ChildList />} />
       <Route path=":id" element={<ChildAttendance />} />
+      <Route path=":id/fees" element={<ChildFees />} />
     </Routes>
   );
 }

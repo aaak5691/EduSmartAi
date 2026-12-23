@@ -171,6 +171,14 @@ OTHER_SCHOOL_ROWS = {
     "holiday_classes": "school_id = :school",
     "attendance_sessions": "school_id = :school",
     "attendance_records": "school_id = :school",
+    "fee_structures": "school_id = :school",
+    "fee_instalments": "school_id = :school",
+    "fee_items": "school_id = :school",
+    "invoices": "school_id = :school",
+    "concessions": "school_id = :school",
+    "concession_lines": "school_id = :school",
+    "payments": "school_id = :school",
+    "payment_lines": "school_id = :school",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -194,6 +202,14 @@ UPDATES = {
     "holiday_classes": "class_id = class_id",
     "attendance_sessions": "saved_by_email = 'x'",
     "attendance_records": "status = 'absent'",
+    "fee_structures": "replaced_at = now()",
+    "fee_instalments": "name = 'x'",
+    "fee_items": "amount = 1",
+    "invoices": "amount = 1",
+    "concessions": "withdrawn_at = now()",
+    "concession_lines": "amount = 1",
+    "payments": "amount = 1",
+    "payment_lines": "amount = 1",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -232,6 +248,23 @@ INSERTS = {
     " VALUES (:id, :school, :id, '2026-01-01', 'x')",
     "attendance_records": "(id, school_id, session_id, student_id, day, status)"
     " VALUES (:id, :school, :id, :id, '2026-01-01', 'present')",
+    "fee_structures": "(id, school_id, academic_year_id, class_id, created_by_email)"
+    " VALUES (:id, :school, :id, :id, 'x')",
+    "fee_instalments": "(id, school_id, academic_year_id, structure_id, number, name, due_on)"
+    " VALUES (:id, :school, :id, :id, 1, 'x', '2026-01-01')",
+    "fee_items": "(id, school_id, instalment_id, position, name, amount)"
+    " VALUES (:id, :school, :id, 1, 'x', 1)",
+    "invoices": "(id, school_id, student_id, academic_year_id, instalment_number, instalment_id,"
+    " amount) VALUES (:id, :school, :id, :id, 1, :id, 1)",
+    "concessions": "(id, school_id, student_id, academic_year_id, kind, value, reason,"
+    " created_by_email) VALUES (:id, :school, :id, :id, 'amount', 1, 'x', 'x')",
+    "concession_lines": "(id, school_id, concession_id, invoice_id, amount)"
+    " VALUES (:id, :school, :id, :id, 1)",
+    "payments": "(id, school_id, student_id, academic_year_id, receipt_number, request_key, method,"
+    " amount, received_on, recorded_by_email)"
+    " VALUES (:id, :school, :id, :id, 1, :id, 'cash', 1, '2026-01-01', 'x')",
+    "payment_lines": "(id, school_id, payment_id, invoice_id, amount)"
+    " VALUES (:id, :school, :id, :id, 1)",
 }
 # The web app may delete these within its own school. Every other table refuses.
 DELETABLE = {
@@ -242,6 +275,9 @@ DELETABLE = {
     "student_guardians",
     "holidays",
     "holiday_classes",
+    "fee_structures",
+    "fee_instalments",
+    "fee_items",
 }
 
 
@@ -280,6 +316,23 @@ async def fill_every_table(world: World, school: SchoolFixture) -> None:
         starts_on="2026-04-02",
         ends_on="2026-04-02",
         class_ids=[records.class_id],
+    )
+    await records.charge([("Term 1", "2026-04-10", "1000")])
+    await call(
+        records.client,
+        "POST",
+        f"/fees/students/{student}/concessions",
+        kind="amount",
+        value="100",
+        reason="Sibling",
+    )
+    await call(
+        records.client,
+        "POST",
+        f"/fees/students/{student}/payments",
+        request_key=str(uuid.uuid4()),
+        amount="50",
+        method="cash",
     )
 
 

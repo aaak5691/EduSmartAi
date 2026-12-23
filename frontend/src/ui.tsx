@@ -162,6 +162,12 @@ export function formatDate(day: string) {
   return new Date(`${day}T00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
+const RUPEES = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+
+export function formatMoney(amount: string) {
+  return RUPEES.format(Number(amount));
+}
+
 /** Moves through months written as 2026-09. */
 export function MonthPicker({ month, onChange }: { month: string; onChange: (month: string) => void }) {
   const [year, number] = month.split("-").map(Number);

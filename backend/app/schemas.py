@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 from zoneinfo import available_timezones
 
@@ -11,12 +12,13 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    PlainSerializer,
     StringConstraints,
     field_validator,
     model_validator,
 )
 
-from app.models import AttendanceStatus, MembershipStatus, Role
+from app.models import AttendanceStatus, ConcessionKind, MembershipStatus, PaymentMethod, Role
 
 
 def _known_timezone(value: str) -> str:
@@ -521,3 +523,212 @@ class ChildMonth(AttendanceTotals):
     full_name: str
     month: str
     days: list[ChildDay]
+
+
+# Exact decimals, sent as text so a browser cannot round them.
+MoneyInput = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+Money = Annotated[Decimal, PlainSerializer(lambda value: f"{value:.2f}", return_type=str)]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+class FeeItemInput(Input):
+    name: Label
+    amount: MoneyInput
+
+
+class FeeInstalmentInput(Input):
+    name: Label
+    due_on: date
+    items: Annotated[list[FeeItemInput], Field(min_length=1, max_length=30)]
+
+    @model_validator(mode="after")
+    def check_items(self) -> Self:
+        if len({item.name.casefold() for item in self.items}) != len(self.items):
+            raise ValueError(f"{self.name} has the same item twice")
+        return self
+
+
+class FeeStructureSave(Input):
+    academic_year_id: uuid.UUID
+    class_id: uuid.UUID
+    # The version on screen, so two people cannot overwrite each other.
+    replaces_id: uuid.UUID | None = None
+    instalments: Annotated[list[FeeInstalmentInput], Field(min_length=1, max_length=12)]
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        days = [instalment.due_on for instalment in self.instalments]
+        if days != sorted(days):
+            raise ValueError("Put the instalments in order of their due dates")
+        return self
+
+
+class FeeItemOut(Output):
+    name: str
+    amount: Money
+
+
+class FeeInstalmentOut(Output):
+    id: uuid.UUID
+    number: int
+    name: str
+    due_on: date
+    total: Money
+    items: list[FeeItemOut]
+    not_charged: int
+
+
+class FeeStructureOut(Output):
+    id: uuid.UUID
+    class_id: uuid.UUID
+    class_name: str
+    in_use: bool
+    replaced_at: datetime | None
+    total: Money
+    instalments: list[FeeInstalmentOut]
+
+
+class DuesCreate(Input):
+    instalment_id: uuid.UUID
+
+
+class DuesResult(Output):
+    created: int
+    already_charged: int
+
+
+class DueOut(Output):
+    id: uuid.UUID
+    year: str
+    class_name: str
+    instalment: str
+    due_on: date
+    amount: Money
+    concession: Money
+    paid: Money
+    balance: Money
+    overdue: bool
+
+
+class ConcessionCreate(Input):
+    """Without an invoice, it applies to every instalment of the current year."""
+
+    invoice_id: uuid.UUID | None = None
+    kind: ConcessionKind
+    value: MoneyInput
+    reason: Reason
+
+    @model_validator(mode="after")
+    def check_value(self) -> Self:
+        if self.kind == ConcessionKind.PERCENTAGE and self.value > 100:
+            raise ValueError("A percentage cannot be more than 100")
+        return self
+
+
+class ReasonInput(Input):
+    reason: Reason
+
+
+class ConcessionOut(Output):
+    id: uuid.UUID
+    year: str
+    instalment: str | None
+    kind: ConcessionKind
+    value: Money
+    total: Money
+    reason: str
+    created_by_email: str
+    created_at: datetime
+    withdrawn_at: datetime | None
+    withdrawn_reason: str | None
+
+
+class PaymentCreate(Input):
+    request_key: uuid.UUID
+    amount: MoneyInput
+    method: PaymentMethod
+    reference: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] = ""
+
+
+class PaymentSaved(Output):
+    id: uuid.UUID
+    receipt: str
+
+
+class PaymentEntry(Output):
+    """A reversal carries the receipt it reverses."""
+
+    id: uuid.UUID
+    kind: Literal["payment", "reversal"]
+    receipt: str
+    method: PaymentMethod
+    amount: Money
+    reference: str | None
+    received_on: date
+    reversed: bool
+
+
+class StaffPaymentEntry(PaymentEntry):
+    reason: str | None
+    recorded_by_email: str
+
+
+class FeeAccount(Output):
+    full_name: str
+    admission_number: str
+    balance: Money
+    overdue: Money
+    dues: list[DueOut]
+
+
+class StaffFeeAccount(FeeAccount):
+    concessions: list[ConcessionOut]
+    payments: list[StaffPaymentEntry]
+
+
+class ChildFeeAccount(FeeAccount):
+    payments: list[PaymentEntry]
+
+
+class CollectionEntry(StaffPaymentEntry):
+    student_id: uuid.UUID
+    full_name: str
+    admission_number: str
+
+
+class MethodTotal(Output):
+    method: PaymentMethod
+    received: Money
+    reversed: Money
+    net: Money
+
+
+class DayCollection(Output):
+    day: date
+    today: date
+    totals: list[MethodTotal]
+    net: Money
+    entries: list[CollectionEntry]
+
+
+class OutstandingStudent(Output):
+    student_id: uuid.UUID
+    full_name: str
+    admission_number: str
+    section: str | None
+    balance: Money
+    overdue: Money
+
+
+class OutstandingClass(Output):
+    # None for students without a class in the current year.
+    class_name: str | None
+    balance: Money
+    overdue: Money
+    students: list[OutstandingStudent]
+
+
+class Outstanding(Output):
+    balance: Money
+    overdue: Money
+    classes: list[OutstandingClass]
