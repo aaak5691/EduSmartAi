@@ -12,11 +12,13 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Index,
+    LargeBinary,
     Numeric,
     UniqueConstraint,
     false,
     func,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -58,6 +60,23 @@ class ConcessionKind(enum.StrEnum):
     PERCENTAGE = "percentage"
 
 
+class NotificationKind(enum.StrEnum):
+    NOTICE = "notice"
+    ABSENCE = "absence"
+    FEE_DUE = "fee_due"
+    FEE_OVERDUE = "fee_overdue"
+
+
+class EmailStatus(enum.StrEnum):
+    QUEUED = "queued"
+    SENT = "sent"
+    FAILED = "failed"
+    # The person turned email off, so the message is only in the app.
+    OFF = "off"
+    # No longer true before it was sent, such as an absence that was corrected.
+    CANCELLED = "cancelled"
+
+
 class Base(DeclarativeBase):
     # RETURNING would need SELECT rights on rows the current scope may only insert.
     __mapper_args__ = {"eager_defaults": False}
@@ -74,6 +93,9 @@ class School(Base):
         CheckConstraint(
             "attendance_threshold BETWEEN 0 AND 100", name="ck_schools_attendance_threshold"
         ),
+        CheckConstraint(
+            "fee_reminder_days BETWEEN 0 AND 60", name="ck_schools_fee_reminder_days"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -82,6 +104,8 @@ class School(Base):
     timezone: Mapped[str]
     # Students below this attendance percentage are highlighted.
     attendance_threshold: Mapped[int] = mapped_column(default=75, server_default="75")
+    # Parents get a reminder this many days before a fee is due.
+    fee_reminder_days: Mapped[int] = mapped_column(default=7, server_default="7")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -122,6 +146,7 @@ class Membership(Base):
     full_name: Mapped[str]
     role: Mapped[str]
     status: Mapped[str]
+    email_alerts: Mapped[bool] = mapped_column(default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -654,3 +679,119 @@ class PaymentLine(Base):
     payment_id: Mapped[uuid.UUID]
     invoice_id: Mapped[uuid.UUID]
     amount: Mapped[Decimal]
+
+
+class Notice(Base):
+    """For the whole school, or for one class or section of the current year."""
+
+    __tablename__ = "notices"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_notices_school_id"),
+        CheckConstraint(
+            "num_nonnulls(class_id, section_id) <= 1", name="ck_notices_audience"
+        ),
+        _school_fk(["class_id"], "classes", ["id"]),
+        _school_fk(["section_id"], "sections", ["id"]),
+        Index("ix_notices_school_id_publish_at", "school_id", "publish_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    title: Mapped[str]
+    body: Mapped[str]
+    class_id: Mapped[uuid.UUID | None]
+    section_id: Mapped[uuid.UUID | None]
+    # An important notice is emailed even to people who turned email off.
+    is_important: Mapped[bool]
+    publish_at: Mapped[datetime]
+    # Set when the notice reached its recipients. From then on it cannot be deleted.
+    published_at: Mapped[datetime | None]
+    created_by_email: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class NoticeFile(Base):
+    """Uploaded first, then attached to a notice. The worker deletes files never attached."""
+
+    __tablename__ = "notice_files"
+    __table_args__ = (
+        CheckConstraint(
+            "content_type IN ('application/pdf', 'image/jpeg', 'image/png')",
+            name="ck_notice_files_content_type",
+        ),
+        _school_fk(["notice_id"], "notices", ["id"]),
+        Index("ix_notice_files_notice_id", "notice_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    notice_id: Mapped[uuid.UUID | None]
+    uploaded_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str]
+    content_type: Mapped[str]
+    size: Mapped[int]
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Notification(Base):
+    """One message to one person: what they see in the app, and the state of its email.
+
+    The unique rules stop a second notice, absence alert or fee reminder of the same kind.
+    """
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("notice_id", "membership_id", name="uq_notifications_notice"),
+        UniqueConstraint(
+            "student_id", "day", "membership_id", name="uq_notifications_absence"
+        ),
+        UniqueConstraint(
+            "invoice_id", "kind", "membership_id", name="uq_notifications_fee"
+        ),
+        CheckConstraint(
+            "(kind = 'notice' AND notice_id IS NOT NULL AND title IS NULL AND body IS NULL"
+            " AND num_nonnulls(student_id, day, invoice_id) = 0)"
+            " OR (kind <> 'notice' AND notice_id IS NULL AND title IS NOT NULL"
+            " AND body IS NOT NULL AND student_id IS NOT NULL"
+            " AND (kind = 'absence' AND day IS NOT NULL AND invoice_id IS NULL"
+            " OR kind IN ('fee_due', 'fee_overdue') AND day IS NULL AND invoice_id IS NOT NULL))",
+            name="ck_notifications_kind",
+        ),
+        CheckConstraint(
+            "email_status IN ('queued', 'sent', 'failed', 'off', 'cancelled')",
+            name="ck_notifications_email_status",
+        ),
+        _school_fk(["membership_id"], "memberships", ["id"]),
+        _school_fk(["notice_id"], "notices", ["id"]),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(["invoice_id"], "invoices", ["id"]),
+        Index(
+            "ix_notifications_membership_id_created_at", "membership_id", "created_at"
+        ),
+        Index("ix_notifications_school_id_created_at", "school_id", "created_at"),
+        Index(
+            "ix_notifications_queue",
+            "school_id",
+            "next_attempt_at",
+            postgresql_where=text("email_status = 'queued'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    membership_id: Mapped[uuid.UUID]
+    kind: Mapped[str]
+    # A notice's text is in the notice.
+    notice_id: Mapped[uuid.UUID | None]
+    student_id: Mapped[uuid.UUID | None]
+    day: Mapped[date | None]
+    invoice_id: Mapped[uuid.UUID | None]
+    title: Mapped[str | None]
+    body: Mapped[str | None]
+    read_at: Mapped[datetime | None]
+    email_status: Mapped[str]
+    email_attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    next_attempt_at: Mapped[datetime]
+    emailed_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

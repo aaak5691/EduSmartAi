@@ -21,6 +21,7 @@ export interface Me {
   permissions: string[];
   schools: SchoolSummary[];
   has_children: boolean;
+  unread_messages: number;
 }
 
 export interface School extends SchoolSummary {
@@ -298,6 +299,59 @@ export interface Outstanding {
   }[];
 }
 
+export interface NoticeFile extends Named {
+  size: number;
+}
+
+export type EmailStatus = "queued" | "sent" | "failed" | "off" | "cancelled";
+
+export interface Notice {
+  id: string;
+  title: string;
+  body: string;
+  audience: string;
+  is_important: boolean;
+  publish_at: string;
+  published_at: string | null;
+  created_by_email: string;
+  files: NoticeFile[];
+  recipients: number;
+  emails: Partial<Record<EmailStatus, number>>;
+}
+
+export type MessageKind = "notice" | "absence" | "fee_due" | "fee_overdue";
+
+export interface Delivery {
+  id: string;
+  kind: MessageKind;
+  title: string;
+  full_name: string;
+  email: string;
+  status: EmailStatus;
+  attempts: number;
+  created_at: string;
+  emailed_at: string | null;
+  read: boolean;
+}
+
+export interface Message {
+  id: string;
+  kind: MessageKind;
+  title: string;
+  body: string;
+  is_important: boolean;
+  created_at: string;
+  read: boolean;
+  files: NoticeFile[];
+}
+
+export interface MessagePage {
+  total: number;
+  unread: number;
+  email_alerts: boolean;
+  messages: Message[];
+}
+
 export type SignInResult =
   | { status: "signed_in"; access_token: string }
   | { status: "code_required" | "setup_required"; challenge: string };
@@ -329,7 +383,7 @@ async function send(method: string, path: string, body?: unknown): Promise<Respo
   const headers: Record<string, string> = {};
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const isFile = body instanceof Blob;
-  if (body !== undefined) headers["Content-Type"] = isFile ? "text/csv" : "application/json";
+  if (body !== undefined) headers["Content-Type"] = isFile ? "application/octet-stream" : "application/json";
   try {
     return await fetch(`/api/v1${path}`, {
       method,

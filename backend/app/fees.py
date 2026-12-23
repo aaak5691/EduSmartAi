@@ -75,21 +75,25 @@ def balances(dues: Iterable[Due], today: date) -> tuple[Decimal, Decimal]:
     )
 
 
+# For one invoice of a query. Withdrawn concessions do not count, and reversals are negative.
+CONCEDED = (
+    select(func.coalesce(func.sum(ConcessionLine.amount), 0))
+    .join(Concession, Concession.id == ConcessionLine.concession_id)
+    .where(ConcessionLine.invoice_id == Invoice.id, Concession.withdrawn_at.is_(None))
+    .scalar_subquery()
+)
+PAID = (
+    select(func.coalesce(func.sum(PaymentLine.amount), 0))
+    .where(PaymentLine.invoice_id == Invoice.id)
+    .scalar_subquery()
+)
+HAS_BALANCE = Invoice.amount > CONCEDED + PAID
+
+
 async def load_dues(
     db: AsyncSession, school_id: uuid.UUID, *filters: ColumnElement[bool]
 ) -> list[Due]:
     """Oldest due date first, which is also the order payments fill them."""
-    conceded = (
-        select(func.coalesce(func.sum(ConcessionLine.amount), 0))
-        .join(Concession, Concession.id == ConcessionLine.concession_id)
-        .where(ConcessionLine.invoice_id == Invoice.id, Concession.withdrawn_at.is_(None))
-        .scalar_subquery()
-    )
-    paid = (
-        select(func.coalesce(func.sum(PaymentLine.amount), 0))
-        .where(PaymentLine.invoice_id == Invoice.id)
-        .scalar_subquery()
-    )
     rows = await db.execute(
         select(
             Invoice.id,
@@ -100,8 +104,8 @@ async def load_dues(
             FeeInstalment.name,
             FeeInstalment.due_on,
             Invoice.amount,
-            conceded,
-            paid,
+            CONCEDED,
+            PAID,
         )
         .select_from(Invoice)
         .join(FeeInstalment, FeeInstalment.id == Invoice.instalment_id)
@@ -135,9 +139,7 @@ async def lock_student(db: AsyncSession, school_id: uuid.UUID, student_id: uuid.
     return students[0]
 
 
-def add_concession_lines(
-    db: AsyncSession, concession: Concession, dues: Iterable[Due]
-) -> Decimal:
+def add_concession_lines(db: AsyncSession, concession: Concession, dues: Iterable[Due]) -> Decimal:
     """Takes the concession off each due, at most down to zero. Returns the total taken off."""
     total = ZERO
     for due in dues:

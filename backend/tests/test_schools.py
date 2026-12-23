@@ -179,6 +179,9 @@ OTHER_SCHOOL_ROWS = {
     "concession_lines": "school_id = :school",
     "payments": "school_id = :school",
     "payment_lines": "school_id = :school",
+    "notices": "school_id = :school",
+    "notice_files": "school_id = :school",
+    "notifications": "school_id = :school",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -210,6 +213,9 @@ UPDATES = {
     "concession_lines": "amount = 1",
     "payments": "amount = 1",
     "payment_lines": "amount = 1",
+    "notices": "published_at = now()",
+    "notice_files": "notice_id = NULL",
+    "notifications": "read_at = now()",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -265,6 +271,12 @@ INSERTS = {
     " VALUES (:id, :school, :id, :id, 1, :id, 'cash', 1, '2026-01-01', 'x')",
     "payment_lines": "(id, school_id, payment_id, invoice_id, amount)"
     " VALUES (:id, :school, :id, :id, 1)",
+    "notices": "(id, school_id, title, body, is_important, publish_at, created_by_email)"
+    " VALUES (:id, :school, 'x', 'x', false, now(), 'x')",
+    "notice_files": "(id, school_id, uploaded_by_user_id, name, content_type, size, content)"
+    " VALUES (:id, :school, :user, 'x', 'image/png', 1, 'x')",
+    "notifications": "(id, school_id, membership_id, kind, notice_id, email_status,"
+    " next_attempt_at) VALUES (:id, :school, :id, 'notice', :id, 'off', now())",
 }
 # The web app may delete these within its own school. Every other table refuses.
 DELETABLE = {
@@ -278,6 +290,8 @@ DELETABLE = {
     "fee_structures",
     "fee_instalments",
     "fee_items",
+    "notices",
+    "notice_files",
 }
 
 
@@ -334,6 +348,8 @@ async def fill_every_table(world: World, school: SchoolFixture) -> None:
         amount="50",
         method="cash",
     )
+    await records.client.post("/notices/files?name=a.pdf", content=b"%PDF-1")
+    await call(records.client, "POST", "/notices", title="Welcome", body="Hello")
 
 
 @pytest.mark.parametrize("table", sorted(Base.metadata.tables))

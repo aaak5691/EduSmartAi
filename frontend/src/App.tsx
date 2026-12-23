@@ -6,7 +6,9 @@ import { AcceptInvite, ForgotPassword, ResetPassword } from "./pages/LinkPages";
 import { Attendance } from "./pages/Attendance";
 import { AuditLog } from "./pages/AuditLog";
 import { Fees } from "./pages/Fees";
+import { Messages } from "./pages/Messages";
 import { MyChildren, MyClasses } from "./pages/Mine";
+import { Notices } from "./pages/Notices";
 import { Schools } from "./pages/Schools";
 import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
@@ -39,11 +41,21 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
           },
         ]
       : []),
+    ...(can("notices.manage") ? [{ path: "/notices", name: "Notices", element: <Notices /> }] : []),
     ...(can("academics.manage") ? [{ path: "/setup", name: "Setup", element: <Setup /> }] : []),
     ...(can("staff.manage") ? [{ path: "/staff", name: "Staff", element: <StaffPage reloadMe={reload} /> }] : []),
     ...(can("audit.view") ? [{ path: "/activity", name: "Activity log", element: <AuditLog /> }] : []),
     ...(me.has_children || me.role === "parent"
       ? [{ path: "/my-children", name: "My children", element: <MyChildren /> }]
+      : []),
+    ...(me.school
+      ? [
+          {
+            path: "/messages",
+            name: me.unread_messages ? `Messages (${me.unread_messages})` : "Messages",
+            element: <Messages reloadMe={reload} />,
+          },
+        ]
       : []),
   ];
   const home = pages[0]?.path;

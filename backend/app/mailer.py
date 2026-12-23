@@ -25,12 +25,14 @@ async def send_email(to: str, subject: str, body: str) -> bool:
     message = EmailMessage()
     message["From"] = settings.mail_from
     message["To"] = to
-    message["Subject"] = subject
+    # A line break in a header is refused, and names typed by people can contain one.
+    message["Subject"] = " ".join(subject.split())
     message.set_content(body)
     try:
         await asyncio.to_thread(_send, message)
-    except (OSError, smtplib.SMTPException):
-        logger.exception("Could not send email: %s", subject)
+    except (OSError, ValueError, smtplib.SMTPException):
+        # The subject can name a child, so it stays out of the log.
+        logger.exception("Could not send an email")
         return False
     return True
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { METHOD_NAMES, request, ROLE_NAMES } from "../api";
 import type { AuditEvent, PaymentMethod, Role } from "../api";
-import { Alert, formatDate, formatMoney, useAction } from "../ui";
+import { Alert, formatDate, formatMoney, formatTime, useAction } from "../ui";
 
 const PAGE_SIZE = 50;
 
@@ -71,6 +71,10 @@ const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> 
     `Received ${formatMoney(d.amount)} by ${method(d.method)} for student ${d.admission_number}, receipt ${d.receipt}`,
   "fees.payment_reversed": (d) =>
     `Reversed receipt ${d.receipt} of ${formatMoney(d.amount)}, student ${d.admission_number}${because(d)}`,
+  "fees.reminder_days_changed": (d) => `Changed fee reminders from ${d.from} to ${d.to} days before the due date`,
+  "notice.posted": (d) => `Posted the notice ${d.title} to ${d.audience}`,
+  "notice.scheduled": (d) => `Scheduled the notice ${d.title} to ${d.audience} for ${formatTime(d.at)}`,
+  "notice.cancelled": (d) => `Cancelled the notice ${d.title}`,
   "consent.given": (d) => `Recorded consent for ${d.purpose}, student ${d.admission_number}`,
   "consent.withdrawn": (d) => `Recorded withdrawn consent for ${d.purpose}, student ${d.admission_number}`,
 };
@@ -107,7 +111,7 @@ export function AuditLog() {
               <span className="muted">{event.actor_email}</span>
             </div>
             <time className="muted" dateTime={event.created_at}>
-              {new Date(event.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+              {formatTime(event.created_at)}
             </time>
           </li>
         ))}

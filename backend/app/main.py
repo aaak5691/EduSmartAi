@@ -1,8 +1,10 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
+from app import worker
 from app.database import check_database_role, engine
 from app.routers import (
     academics,
@@ -11,7 +13,9 @@ from app.routers import (
     auth,
     fee_accounts,
     fees,
+    messages,
     mine,
+    notices,
     platform,
     staff,
     student_import,
@@ -22,7 +26,10 @@ from app.routers import (
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     await check_database_role()
+    task = asyncio.create_task(worker.run_forever())
     yield
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
     await engine.dispose()
 
 
@@ -40,6 +47,8 @@ for module in (
     fees,
     fee_accounts,
     mine,
+    notices,
+    messages,
     audit_events,
 ):
     api.include_router(module.router)
