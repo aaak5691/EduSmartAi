@@ -7,6 +7,7 @@ import { AiUsePage } from "./pages/AiUse";
 import { Attendance } from "./pages/Attendance";
 import { AuditLog } from "./pages/AuditLog";
 import { Fees } from "./pages/Fees";
+import { Guide } from "./pages/Guide";
 import { Messages } from "./pages/Messages";
 import { MyChildren, MyClasses } from "./pages/Mine";
 import { Notices } from "./pages/Notices";
@@ -16,13 +17,19 @@ import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
 import { StaffPage } from "./pages/StaffPage";
 import { Students } from "./pages/Students";
+import { System } from "./pages/System";
 import { Alert, Card, useAction } from "./ui";
 
 function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void>; onSignedOut: () => void }) {
   const { busy, error, run } = useAction();
   const can = (permission: string) => me.permissions.includes(permission);
   const pages = [
-    ...(can("platform.manage_schools") ? [{ path: "/schools", name: "Schools", element: <Schools /> }] : []),
+    ...(can("platform.manage_schools")
+      ? [
+          { path: "/schools", name: "Schools", element: <Schools /> },
+          { path: "/system", name: "System", element: <System /> },
+        ]
+      : []),
     ...(can("sections.view_assigned") ? [{ path: "/my-classes", name: "My classes", element: <MyClasses /> }] : []),
     ...(can("papers.write") ? [{ path: "/papers", name: "Question papers", element: <Papers /> }] : []),
     ...(can("students.view")
@@ -47,6 +54,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
     ...(can("notices.manage") ? [{ path: "/notices", name: "Notices", element: <Notices /> }] : []),
     ...(can("ai_usage.view") ? [{ path: "/ai-use", name: "AI use", element: <AiUsePage /> }] : []),
     ...(can("academics.manage") ? [{ path: "/setup", name: "Setup", element: <Setup /> }] : []),
+    ...(can("academics.manage") ? [{ path: "/guide", name: "Guide", element: <Guide /> }] : []),
     ...(can("staff.manage") ? [{ path: "/staff", name: "Staff", element: <StaffPage reloadMe={reload} /> }] : []),
     ...(can("audit.view") ? [{ path: "/activity", name: "Activity log", element: <AuditLog /> }] : []),
     ...(me.has_children || me.role === "parent"
@@ -62,7 +70,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
         ]
       : []),
   ];
-  const home = pages[0]?.path;
+  const home = me.is_new_school ? "/guide" : pages[0]?.path;
 
   return (
     <>

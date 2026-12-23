@@ -8,6 +8,9 @@ from app.config import settings
 
 logger = logging.getLogger("uvicorn.error")
 
+# How often in a row the mail server could not be used. A refused address does not count.
+failures_in_a_row = 0
+
 
 def _send(message: EmailMessage) -> None:
     assert settings.smtp_host
@@ -19,6 +22,7 @@ def _send(message: EmailMessage) -> None:
 
 
 async def send_email(to: str, subject: str, body: str) -> bool:
+    global failures_in_a_row
     if not settings.smtp_host:
         logger.info("Development email to %s: %s\n%s", to, subject, body)
         return True
@@ -30,10 +34,16 @@ async def send_email(to: str, subject: str, body: str) -> bool:
     message.set_content(body)
     try:
         await asyncio.to_thread(_send, message)
+    except smtplib.SMTPRecipientsRefused:
+        failures_in_a_row = 0
+        logger.warning("The mail server refused an address")
+        return False
     except (OSError, ValueError, smtplib.SMTPException):
+        failures_in_a_row += 1
         # The subject can name a child, so it stays out of the log.
         logger.exception("Could not send an email")
         return False
+    failures_in_a_row = 0
     return True
 
 

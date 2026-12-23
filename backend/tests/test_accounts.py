@@ -33,7 +33,12 @@ async def test_school_is_saved_with_name_board_and_timezone(world: World) -> Non
 async def test_unknown_timezone_is_refused(world: World) -> None:
     response = await world.platform.client.post(
         "/platform/schools",
-        json={"name": "X", "timezone": "Mars/One", "admin_name": "A", "admin_email": "a@example.com"},
+        json={
+            "name": "X",
+            "timezone": "Mars/One",
+            "admin_name": "A",
+            "admin_email": "a@example.com",
+        },
     )
     assert response.status_code == 422
 
@@ -103,9 +108,7 @@ async def test_inviting_again_replaces_the_first_link(world: World) -> None:
     await school.admin.client.post("/staff", json=body)
     second = link_token(world.outbox[-1][1])
     async with new_client() as client:
-        assert (
-            await client.post("/auth/invites/lookup", json={"token": first})
-        ).status_code == 400
+        assert (await client.post("/auth/invites/lookup", json={"token": first})).status_code == 400
         found = await client.post("/auth/invites/lookup", json={"token": second})
     assert found.json() == {
         "email": body["email"],
@@ -167,9 +170,7 @@ async def test_unknown_email_gets_the_same_answer_as_a_wrong_password(world: Wor
     assert (wrong.status_code, wrong.json()) == (unknown.status_code, unknown.json())
 
 
-async def test_session_lasts_30_days_and_ends_at_sign_out(
-    world: World, owner: AsyncEngine
-) -> None:
+async def test_session_lasts_30_days_and_ends_at_sign_out(world: World, owner: AsyncEngine) -> None:
     teacher = await world.hire(await world.make_school(), "teacher")
     cookie = (await teacher.submit_password()).headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie
@@ -300,6 +301,7 @@ async def test_every_route_needs_sign_in_unless_listed() -> None:
         "/api/v1/auth/invites/accept",
         "/api/v1/auth/forgot-password",
         "/api/v1/auth/reset-password",
+        "/api/v1/health",
         "/health",
     }
     open_paths = {

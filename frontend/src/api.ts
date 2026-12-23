@@ -22,6 +22,7 @@ export interface Me {
   schools: SchoolSummary[];
   has_children: boolean;
   unread_messages: number;
+  is_new_school: boolean;
 }
 
 export interface School extends SchoolSummary {
@@ -30,6 +31,35 @@ export interface School extends SchoolSummary {
   has_admin: boolean;
   /** US dollars a month. */
   ai_monthly_limit: string;
+}
+
+export interface GuideProgress {
+  year: boolean;
+  classes: boolean;
+  staff: boolean;
+  teachers: boolean;
+  students: boolean;
+  attendance: boolean;
+  parents: boolean;
+  fees: boolean;
+  notices: boolean;
+}
+
+export interface MaintenanceRun {
+  kind: "backup" | "restore_test";
+  finished_at: string;
+  seconds: number;
+  details: Record<string, string | number>;
+}
+
+export interface SystemStatus {
+  database: boolean;
+  background_work: boolean;
+  email: boolean;
+  alert_email: string | null;
+  backup_overdue: boolean;
+  restore_test_overdue: boolean;
+  runs: MaintenanceRun[];
 }
 
 export type QuestionKind = "mcq" | "true_false" | "fill_blank" | "short" | "long";

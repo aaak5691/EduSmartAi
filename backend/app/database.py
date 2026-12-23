@@ -10,7 +10,8 @@ from app.config import settings
 
 Scope = Literal["auth", "school", "platform"]
 
-engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+# Values stay out of errors, and so out of the log: they can be a child's name.
+engine = create_async_engine(settings.database_url, pool_pre_ping=True, hide_parameters=True)
 session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
 

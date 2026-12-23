@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import ai
+from app import ai, monitoring
 from app.database import session_factory, set_context
 from app.models import (
     AiJob,
@@ -80,10 +80,14 @@ async def run_forever() -> None:
     try:
         while True:
             _wake.clear()
+            monitoring.beat("ai")
             try:
                 await _start_waiting(running)
-            except Exception:
+            except Exception as error:
                 logger.exception("AI requests could not be read. They are tried again shortly.")
+                monitoring.note(
+                    monitoring.Trouble.WORK, f"Reading AI requests: {type(error).__name__}"
+                )
             try:
                 await asyncio.wait_for(_wake.wait(), POLL_SECONDS)
             except TimeoutError:
@@ -172,7 +176,8 @@ async def _run(claim: Claim) -> None:
         try:
             async with asyncio.timeout(ANSWER_WITHIN.total_seconds()):
                 reply = await ai.ask(*request)
-        except (ai.Unavailable, TimeoutError):
+        except (ai.Unavailable, TimeoutError) as error:
+            monitoring.note(monitoring.Trouble.AI, str(error) or "no answer in time")
             await _postpone(claim)
             return
         await _finish(claim, reply)
@@ -180,8 +185,11 @@ async def _run(claim: Claim) -> None:
         # The server is stopping. The next one starts with this request.
         await _postpone(claim, at_once=True)
         raise
-    except Exception:
+    except Exception as error:
         logger.exception("The AI request %s failed", claim.job_id)
+        monitoring.note(
+            monitoring.Trouble.WORK, f"AI request {claim.job_id}: {type(error).__name__}"
+        )
         await _postpone(claim)
 
 

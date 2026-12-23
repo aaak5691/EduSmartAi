@@ -106,7 +106,13 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - Only the board, class, subject and what the teacher typed are sent. Text with the full name of one of the school's students is refused. A first name alone or other details in the notes are not recognised, and the screen asks teachers to leave them out.
 - When Claude's prices change, or for another Claude model, update `CLAUDE_PRICES` in `app/ai.py`.
 
+## Exporting a school
+
+A school admin can download everything as CSV files in one ZIP file, at the end of Setup (`app/school_export.py`). Question papers are left out, because each belongs to its teacher. The activity log records every download.
+
 ## Hosting
+
+Read [docs/operations.md](docs/operations.md) before a real school uses the app. It covers going live, backups, restoring and alerts. [docs/security-review.md](docs/security-review.md) says what was reviewed and what is still open.
 
 The API process must keep running for alerts to go out on time and for question papers to be written. On hosting that sleeps when idle, both wait until the next visit.
 

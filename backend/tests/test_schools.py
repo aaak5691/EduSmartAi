@@ -195,6 +195,8 @@ OTHER_SCHOOL_ROWS = {
     "ai_jobs": "school_id = :school",
     "paper_versions": "school_id = :school",
     "ai_usage": "school_id = :school",
+    # Belongs to no school, so all of it is hidden from every school.
+    "maintenance_runs": "true",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -233,6 +235,7 @@ UPDATES = {
     "ai_jobs": "status = 'failed'",
     "paper_versions": "number = 9",
     "ai_usage": "cost = 0",
+    "maintenance_runs": "seconds = 0",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -302,7 +305,10 @@ INSERTS = {
     " VALUES (:id, :school, :id, 1, '{}')",
     "ai_usage": "(id, school_id, job_id, membership_id, model, input_tokens, output_tokens, cost)"
     " VALUES (:id, :school, :id, :id, 'x', 1, 1, 1)",
+    "maintenance_runs": "(kind, finished_at, seconds, details) VALUES ('backup', now(), 1, '{}')",
 }
+# Only the operator's commands write these, as the table owner.
+READ_ONLY = {"maintenance_runs"}
 # The web app may delete these within its own school. Every other table refuses.
 DELETABLE = {
     "classes",
@@ -416,9 +422,14 @@ async def test_database_refuses_another_schools_rows(
 ) -> None:
     ours, theirs = await world.make_school(), await world.make_school()
     await fill_every_table(world, theirs)
-    query = f"SELECT id::text FROM {table} WHERE {OTHER_SCHOOL_ROWS[table]}"
+    where = OTHER_SCHOOL_ROWS[table]
+    query = f"SELECT id::text FROM {table} WHERE {where}"
+    if table in READ_ONLY:
+        async with owner.begin() as connection:
+            await connection.execute(text(f"INSERT INTO {table} {INSERTS[table]}"))
     async with owner.connect() as connection:
-        their_rows = list(await connection.scalars(text(query), {"school": theirs.id}))
+        school = {"school": theirs.id} if ":school" in where else {}
+        their_rows = list(await connection.scalars(text(query), school))
         our_user = await connection.scalar(
             text("SELECT user_id FROM memberships WHERE school_id = :school"), {"school": ours.id}
         )
@@ -456,7 +467,8 @@ async def test_database_refuses_another_schools_rows(
         values = {"id": uuid.uuid4(), "school": uuid.UUID(theirs.id), "user": our_user}
         statement = text(f"INSERT INTO {table} {INSERTS[table]}")
         used = {key: value for key, value in values.items() if f":{key}" in INSERTS[table]}
-        with pytest.raises(DBAPIError, match="row-level security"):
+        refusal = "permission denied" if table in READ_ONLY else "row-level security"
+        with pytest.raises(DBAPIError, match=refusal):
             await db.execute(statement, used)
 
 

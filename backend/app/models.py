@@ -104,6 +104,11 @@ class JobStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class MaintenanceKind(enum.StrEnum):
+    BACKUP = "backup"
+    RESTORE_TEST = "restore_test"
+
+
 class Base(DeclarativeBase):
     # RETURNING would need SELECT rights on rows the current scope may only insert.
     __mapper_args__ = {"eager_defaults": False}
@@ -938,3 +943,20 @@ class AiUsage(Base):
     # In US dollars.
     cost: Mapped[Decimal] = mapped_column(Numeric(12, 6))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class MaintenanceRun(Base):
+    """Backups and restore tests that worked. Written by the operator's commands (app/cli.py). The
+    web app can only read it, to notice when the next one is late."""
+
+    __tablename__ = "maintenance_runs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('backup', 'restore_test')", name="ck_maintenance_runs_kind"),
+        Index("ix_maintenance_runs_kind_finished_at", "kind", "finished_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    kind: Mapped[str]
+    finished_at: Mapped[datetime]
+    seconds: Mapped[int]
+    details: Mapped[dict[str, Any]]
