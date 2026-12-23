@@ -95,8 +95,19 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - If the server stops right after an email is handed over, before that is saved, the email can go out twice.
 - Attachments are stored in the database: PDF, JPEG or PNG, up to 3 files of 5 MB each. Emails link to the app instead of carrying them.
 
+## AI question papers
+
+- A teacher chooses one of their own classes and subjects, topics, marks, question types and an easy/medium/hard mix, and can paste notes. AI writes a draft with an answer key. The teacher edits it, can replace single questions, and approves it. PDFs say DRAFT until then.
+- Development uses NVIDIA's free service and production uses Claude. Set `EDUSMART_NVIDIA_API_KEY` or `EDUSMART_ANTHROPIC_API_KEY` in `backend/.env`. NVIDIA's free service is for trials and may keep what it is sent, so production refuses to start with it. The models are settings too, see `.env.example`.
+- `app/ai.py` is the only file that talks to an AI service. With Claude, a request that the model declines by mistake is answered by another Claude model, at that model's price. Claude Opus 5.6 needs an Anthropic account with 30-day data retention.
+- A draft must match the question types, counts and difficulty that were asked for. One that does not is refused and written once more. After a second one, the teacher sees the reasons. The app cannot check that an answer is right, so the teacher must.
+- Requests wait in the `ai_jobs` table. If the service does not answer, a request is tried again after 1, 2, 5, 10 and 30 minutes, then hourly for about a day. The teacher can try at once or stop it.
+- Each school has a monthly limit in US dollars, 5 unless the platform admin changes it. Zero turns AI off. Past the limit new requests are refused, but requests already being written are finished, so a school can go over by the cost of those (at most 5 for each API process). Refused drafts count, because they are paid for. NVIDIA's service is free and counts as zero.
+- Only the board, class, subject and what the teacher typed are sent. Text with the full name of one of the school's students is refused. A first name alone or other details in the notes are not recognised, and the screen asks teachers to leave them out.
+- When Claude's prices change, or for another Claude model, update `CLAUDE_PRICES` in `app/ai.py`.
+
 ## Hosting
 
-The API process must keep running for alerts to go out on time. On hosting that sleeps when idle, they wait until the next visit.
+The API process must keep running for alerts to go out on time and for question papers to be written. On hosting that sleeps when idle, both wait until the next visit.
 
 Serve the frontend and `/api` from the same address, for example with a rewrite rule. The session cookie is not sent across sites.

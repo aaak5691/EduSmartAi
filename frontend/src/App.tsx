@@ -3,12 +3,14 @@ import { Navigate, NavLink, Route, Routes } from "react-router-dom";
 import { errorText, publicPost, refreshSession, request, ROLE_NAMES, setAccessToken, whenSessionEnds } from "./api";
 import type { Me } from "./api";
 import { AcceptInvite, ForgotPassword, ResetPassword } from "./pages/LinkPages";
+import { AiUsePage } from "./pages/AiUse";
 import { Attendance } from "./pages/Attendance";
 import { AuditLog } from "./pages/AuditLog";
 import { Fees } from "./pages/Fees";
 import { Messages } from "./pages/Messages";
 import { MyChildren, MyClasses } from "./pages/Mine";
 import { Notices } from "./pages/Notices";
+import { Papers } from "./pages/Papers";
 import { Schools } from "./pages/Schools";
 import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
@@ -22,6 +24,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
   const pages = [
     ...(can("platform.manage_schools") ? [{ path: "/schools", name: "Schools", element: <Schools /> }] : []),
     ...(can("sections.view_assigned") ? [{ path: "/my-classes", name: "My classes", element: <MyClasses /> }] : []),
+    ...(can("papers.write") ? [{ path: "/papers", name: "Question papers", element: <Papers /> }] : []),
     ...(can("students.view")
       ? [{ path: "/students", name: "Students", element: <Students canEdit={can("students.manage")} /> }]
       : []),
@@ -42,6 +45,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
         ]
       : []),
     ...(can("notices.manage") ? [{ path: "/notices", name: "Notices", element: <Notices /> }] : []),
+    ...(can("ai_usage.view") ? [{ path: "/ai-use", name: "AI use", element: <AiUsePage /> }] : []),
     ...(can("academics.manage") ? [{ path: "/setup", name: "Setup", element: <Setup /> }] : []),
     ...(can("staff.manage") ? [{ path: "/staff", name: "Staff", element: <StaffPage reloadMe={reload} /> }] : []),
     ...(can("audit.view") ? [{ path: "/activity", name: "Activity log", element: <AuditLog /> }] : []),

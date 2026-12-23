@@ -22,10 +22,14 @@ from pydantic import (
 from app.models import (
     AttendanceStatus,
     ConcessionKind,
+    Difficulty,
     EmailStatus,
+    JobKind,
+    JobStatus,
     MembershipStatus,
     NotificationKind,
     PaymentMethod,
+    QuestionKind,
     Role,
 )
 
@@ -154,6 +158,13 @@ class SchoolOut(Output):
 
 class SchoolListItem(SchoolOut):
     has_admin: bool
+    ai_monthly_limit: Decimal
+
+
+class AiLimit(Input):
+    """US dollars a month. Zero turns AI off for the school."""
+
+    ai_monthly_limit: Annotated[Decimal, Field(ge=0, le=100_000, decimal_places=2)]
 
 
 class SchoolCreated(Output):
@@ -754,9 +765,7 @@ class NoticeCreate(Input):
     """Without a class or section, it goes to the whole school. Without a time, it goes now."""
 
     title: Label
-    body: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
-    ]
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
     class_id: uuid.UUID | None = None
     section_id: uuid.UUID | None = None
     is_important: bool = False
@@ -836,3 +845,200 @@ class MessagePage(Output):
     unread: int
     email_alerts: bool
     messages: list[MessageOut]
+
+
+LongText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+QuestionText = Annotated[LongText, StringConstraints(min_length=1)]
+# Half marks are allowed.
+Marks = Annotated[Decimal, Field(gt=0, le=100, multiple_of=Decimal("0.5"), decimal_places=1)]
+Percent = Annotated[int, Field(ge=0, le=100)]
+Option = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class PartRequest(Input):
+    """For example 10 multiple choice questions of 1 mark each."""
+
+    kind: QuestionKind
+    count: Annotated[int, Field(ge=1, le=40)]
+    marks: Marks
+
+
+class DifficultyMix(Input):
+    """The share of the questions, in percent."""
+
+    easy: Percent
+    medium: Percent
+    hard: Percent
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        if self.easy + self.medium + self.hard != 100:
+            raise ValueError("The easy, medium and hard shares must add up to 100")
+        return self
+
+
+class PaperRequest(Input):
+    class_id: uuid.UUID
+    subject_id: uuid.UUID
+    title: Name
+    language: Annotated[Name, StringConstraints(max_length=40)] = "English"
+    topics: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20_000)] = ""
+    duration_minutes: Annotated[int, Field(ge=5, le=360)]
+    total_marks: Annotated[Decimal, Field(gt=0, le=500, decimal_places=1)]
+    parts: Annotated[list[PartRequest], Field(min_length=1, max_length=8)]
+    mix: DifficultyMix
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        marks = sum((part.count * part.marks for part in self.parts), Decimal(0))
+        if marks != self.total_marks:
+            raise ValueError(
+                f"The questions add up to {marks.normalize():f} marks,"
+                f" not {self.total_marks.normalize():f}"
+            )
+        if sum(part.count for part in self.parts) > 60:
+            raise ValueError("A paper can have at most 60 questions")
+        return self
+
+
+class Question(Input):
+    # Given by the app to a new question, and kept while it is edited.
+    id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    text: QuestionText
+    options: Annotated[list[Option], Field(max_length=6)]
+    # For multiple choice the letter of the option, for true or false that word.
+    answer: QuestionText
+    marks: Marks
+    difficulty: Difficulty
+
+
+class PaperPart(Input):
+    kind: QuestionKind
+    questions: Annotated[list[Question], Field(min_length=1, max_length=60)]
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        for number, question in enumerate(self.questions, 1):
+            if self.kind != QuestionKind.MCQ:
+                if question.options:
+                    raise ValueError(f"Question {number}: only multiple choice has options")
+            elif len(question.options) < 2:
+                raise ValueError(f"Question {number}: give at least two options")
+            elif question.answer not in tuple("ABCDEF")[: len(question.options)]:
+                raise ValueError(f"Question {number}: the answer must be the letter of an option")
+            if self.kind == QuestionKind.TRUE_FALSE and question.answer not in ("True", "False"):
+                raise ValueError(f"Question {number}: the answer must be True or False")
+        return self
+
+
+class PaperContent(Input):
+    title: Name
+    duration_minutes: Annotated[int, Field(ge=5, le=360)]
+    instructions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+    parts: Annotated[list[PaperPart], Field(min_length=1, max_length=8)]
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        ids = [question.id for part in self.parts for question in part.questions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Two questions have the same id")
+        return self
+
+    @property
+    def total_marks(self) -> Decimal:
+        return sum((q.marks for part in self.parts for q in part.questions), Decimal(0))
+
+
+class PaperSave(Input):
+    # The version that was edited. The save is refused if there is a newer one.
+    version: int
+    content: PaperContent
+
+
+class PaperVersionInput(Input):
+    version: int
+
+
+class QuestionReplace(Input):
+    question_id: uuid.UUID
+    wish: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
+class JobOut(Output):
+    kind: JobKind
+    status: JobStatus
+    problem: str | None
+    # While waiting after a problem, when it is tried again.
+    next_attempt_at: datetime
+    created_at: datetime
+    question_id: uuid.UUID | None = None
+
+
+class PaperListItem(Output):
+    id: uuid.UUID
+    title: str
+    class_name: str
+    subject_name: str
+    created_at: datetime
+    approved_at: datetime | None
+    job_status: JobStatus
+    has_draft: bool
+
+
+class PaperPage(Output):
+    papers: list[PaperListItem]
+    total: int
+
+
+class PaperVersionItem(Output):
+    number: int
+    created_at: datetime
+    by_ai: bool
+
+
+class PaperOut(Output):
+    id: uuid.UUID
+    title: str
+    class_name: str
+    subject_name: str
+    request: PaperRequest
+    created_at: datetime
+    approved_at: datetime | None
+    approved_version: int | None
+    # The newest request to the AI service.
+    job: JobOut
+    versions: list[PaperVersionItem]
+    # The newest version.
+    content: PaperContent | None
+
+
+class SubjectChoice(Output):
+    id: uuid.UUID
+    name: str
+
+
+class ClassChoice(Output):
+    id: uuid.UUID
+    name: str
+    subjects: list[SubjectChoice]
+
+
+class PaperOptions(Output):
+    classes: list[ClassChoice]
+    # Why no draft can be asked for now, or none.
+    problem: str | None
+
+
+class TeacherAiUse(Output):
+    name: str
+    papers: int
+    replaced_questions: int
+    cost: Decimal
+
+
+class AiUse(Output):
+    month: str
+    monthly_limit: Decimal
+    cost: Decimal
+    teachers: list[TeacherAiUse]

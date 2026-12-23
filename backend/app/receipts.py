@@ -13,7 +13,7 @@ from fpdf import FPDF
 from app.models import PaymentMethod
 
 FONTS = Path(__file__).parent / "fonts"
-# The Unicode block of each script to its font. Only the fonts a receipt needs are loaded.
+# The Unicode block of each script to its font. Only the fonts that a PDF needs are loaded.
 SCRIPTS = {
     (0x0900, 0x097F): "NotoSansDevanagari",
     (0x0980, 0x09FF): "NotoSansBengali",
@@ -24,6 +24,8 @@ SCRIPTS = {
     (0x0C00, 0x0C7F): "NotoSansTelugu",
     (0x0C80, 0x0CFF): "NotoSansKannada",
     (0x0D00, 0x0D7F): "NotoSansMalayalam",
+    # Arrows and mathematical signs, for question papers.
+    (0x2190, 0x2BFF): "NotoSansMath",
 }
 METHODS = {
     PaymentMethod.CASH: "Cash",
@@ -65,7 +67,7 @@ def format_day(day: date) -> str:
     return f"{day.day} {day:%b %Y}"
 
 
-def _fallback_fonts(text: str) -> list[str]:
+def fallback_fonts(text: str) -> list[str]:
     return [
         font
         for (first, last), font in SCRIPTS.items()
@@ -80,7 +82,7 @@ def draw_receipt(receipt: Receipt) -> bytes:
     pdf.add_page()
     pdf.add_font("NotoSans", fname=FONTS / "NotoSans-Regular.ttf")
     typed = [receipt.school, receipt.student, receipt.admission_number, receipt.reference or ""]
-    fallbacks = _fallback_fonts(" ".join(typed + [line.description for line in receipt.lines]))
+    fallbacks = fallback_fonts(" ".join(typed + [line.description for line in receipt.lines]))
     for font in fallbacks:
         pdf.add_font(font, fname=FONTS / f"{font}-Regular.ttf")
     pdf.set_font("NotoSans", size=16)

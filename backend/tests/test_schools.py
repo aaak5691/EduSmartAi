@@ -10,8 +10,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app import database
 from app.database import check_database_role, session_factory, set_context
-from app.models import Base
-from tests.conftest import OWNER_URL, SchoolFixture, World, call, link_token, set_up_records
+from app.models import AiJob, AiUsage, Base, PaperVersion, QuestionPaper
+from app.security import now
+from tests.conftest import (
+    OWNER_URL,
+    Records,
+    SchoolFixture,
+    World,
+    call,
+    link_token,
+    set_up_records,
+)
 
 STAFF_ROLES = ["school_admin", "accountant", "teacher"]
 
@@ -182,6 +191,10 @@ OTHER_SCHOOL_ROWS = {
     "notices": "school_id = :school",
     "notice_files": "school_id = :school",
     "notifications": "school_id = :school",
+    "question_papers": "school_id = :school",
+    "ai_jobs": "school_id = :school",
+    "paper_versions": "school_id = :school",
+    "ai_usage": "school_id = :school",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -216,6 +229,10 @@ UPDATES = {
     "notices": "published_at = now()",
     "notice_files": "notice_id = NULL",
     "notifications": "read_at = now()",
+    "question_papers": "title = 'x'",
+    "ai_jobs": "status = 'failed'",
+    "paper_versions": "number = 9",
+    "ai_usage": "cost = 0",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -277,6 +294,14 @@ INSERTS = {
     " VALUES (:id, :school, :user, 'x', 'image/png', 1, 'x')",
     "notifications": "(id, school_id, membership_id, kind, notice_id, email_status,"
     " next_attempt_at) VALUES (:id, :school, :id, 'notice', :id, 'off', now())",
+    "question_papers": "(id, school_id, membership_id, class_id, subject_id, title, request)"
+    " VALUES (:id, :school, :id, :id, :id, 'x', '{}')",
+    "ai_jobs": "(id, school_id, paper_id, membership_id, kind, details, status, next_attempt_at)"
+    " VALUES (:id, :school, :id, :id, 'paper', '{}', 'queued', now())",
+    "paper_versions": "(id, school_id, paper_id, number, content)"
+    " VALUES (:id, :school, :id, 1, '{}')",
+    "ai_usage": "(id, school_id, job_id, membership_id, model, input_tokens, output_tokens, cost)"
+    " VALUES (:id, :school, :id, :id, 'x', 1, 1, 1)",
 }
 # The web app may delete these within its own school. Every other table refuses.
 DELETABLE = {
@@ -300,9 +325,42 @@ def test_every_table_is_covered_by_the_isolation_test() -> None:
     assert tables == set(OTHER_SCHOOL_ROWS) == set(UPDATES) == set(INSERTS)
 
 
+async def add_paper(school: SchoolFixture, records: Records, teacher: str) -> None:
+    """A paper with a draft and its cost, without asking an AI service."""
+    ids = {"school_id": uuid.UUID(school.id), "membership_id": uuid.UUID(teacher)}
+    async with session_factory() as db:
+        await set_context(db, "school", school_id=ids["school_id"])
+        paper = QuestionPaper(
+            id=uuid.uuid4(),
+            class_id=uuid.UUID(records.class_id),
+            subject_id=uuid.UUID(records.subject),
+            title="Test",
+            request={},
+            **ids,
+        )
+        db.add(paper)
+        await db.flush()
+        job = AiJob(
+            id=uuid.uuid4(),
+            paper_id=paper.id,
+            kind="paper",
+            details={},
+            status="done",
+            next_attempt_at=now(),
+            **ids,
+        )
+        db.add(job)
+        await db.flush()
+        db.add(PaperVersion(school_id=ids["school_id"], paper_id=paper.id, number=1, content={}))
+        db.add(AiUsage(job_id=job.id, model="x", input_tokens=1, output_tokens=1, cost=1, **ids))
+        await db.commit()
+
+
 async def fill_every_table(world: World, school: SchoolFixture) -> None:
     records = await set_up_records(school)
-    await records.assign(await world.hire(school, "teacher"))
+    teacher = await world.hire(school, "teacher")
+    await records.assign(teacher)
+    await add_paper(school, records, await records.staff_id(teacher.email))
     student = await records.add_student("1")
     guardian = (await records.student(student))["guardians"][0]["id"]
     await call(

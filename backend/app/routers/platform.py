@@ -12,6 +12,7 @@ from app.models import Membership, MembershipStatus, Role, School
 from app.permissions import Permission
 from app.schemas import (
     AdminInvite,
+    AiLimit,
     InviteSent,
     SchoolCreate,
     SchoolCreated,
@@ -66,7 +67,11 @@ async def list_schools(current: PlatformAdmin, db: Db) -> list[SchoolListItem]:
     await set_context(db, "platform", user_id=current.user.id)
     rows = await db.execute(select(School, _ACTIVE_ADMIN).order_by(School.name, School.id))
     return [
-        SchoolListItem(**SchoolOut.model_validate(school).model_dump(), has_admin=has_admin)
+        SchoolListItem(
+            **SchoolOut.model_validate(school).model_dump(),
+            has_admin=has_admin,
+            ai_monthly_limit=school.ai_monthly_limit,
+        )
         for school, has_admin in rows
     ]
 
@@ -93,6 +98,27 @@ async def create_school(payload: SchoolCreate, current: PlatformAdmin, db: Db) -
     )
     email_sent = await _invite_admin(db, current, school, payload.admin_email, payload.admin_name)
     return SchoolCreated(school=SchoolOut.model_validate(school), email_sent=email_sent)
+
+
+@router.put("/{school_id}/ai-limit", status_code=status.HTTP_204_NO_CONTENT)
+async def set_ai_limit(
+    school_id: uuid.UUID, payload: AiLimit, current: PlatformAdmin, db: Db
+) -> None:
+    await set_context(db, "platform", school_id=school_id, user_id=current.user.id)
+    school = await db.get(School, school_id, with_for_update=True, populate_existing=True)
+    if school is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "School not found.")
+    details = {"from": str(school.ai_monthly_limit), "to": str(payload.ai_monthly_limit)}
+    school.ai_monthly_limit = payload.ai_monthly_limit
+    await audit.record(
+        db,
+        current.user,
+        "ai_limit.changed",
+        school_id=school.id,
+        ip_address=current.ip_address,
+        details=details,
+    )
+    await db.commit()
 
 
 @router.post("/{school_id}/admin-invites", status_code=status.HTTP_201_CREATED)

@@ -12,3 +12,5 @@ pyotp>=2.12,<3
 tzdata>=2026.6
 fpdf2>=2.9,<3
 uharfbuzz>=0.57,<1
+anthropic>=2.25,<3
+httpx2>=2,<3
