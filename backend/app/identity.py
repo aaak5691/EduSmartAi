@@ -9,7 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import Scope, set_context
-from app.models import Membership, MembershipStatus, School, TokenPurpose, User, UserSession, UserToken
+from app.models import (
+    Membership,
+    MembershipStatus,
+    Role,
+    School,
+    TokenPurpose,
+    User,
+    UserSession,
+    UserToken,
+)
 from app.security import hash_token, new_token, now
 
 
@@ -95,10 +104,11 @@ async def invite(
     email: str,
     full_name: str,
     role: str,
-) -> tuple[Membership, str] | None:
+) -> tuple[Membership, str | None]:
     """Invite someone to a school, or send a fresh link if they have not accepted yet.
 
-    Returns None when they are already an active member. Leaves the given scope in place.
+    The token is None when they are already an active member, who then stays unchanged except
+    that a parent takes the staff role offered. Leaves the given scope in place.
     """
     await set_context(db, "auth", school_id=school_id, user_id=actor_id)
     user = await find_or_create_user(db, email)
@@ -107,13 +117,19 @@ async def invite(
         .where(Membership.school_id == school_id, Membership.user_id == user.id)
         .with_for_update()
     )
-    if membership and membership.status == MembershipStatus.ACTIVE:
-        return None
     if membership is None:
         membership = Membership(school_id=school_id, user_id=user.id)
         db.add(membership)
-    membership.full_name = full_name
-    membership.role = role
+    elif membership.status == MembershipStatus.ACTIVE:
+        if membership.role == Role.PARENT:
+            membership.role = role
+        await db.flush()
+        await set_context(db, scope, school_id=school_id, user_id=actor_id)
+        return membership, None
+    keeps_staff_role = role == Role.PARENT and membership.status == MembershipStatus.INVITED
+    if not keeps_staff_role:
+        membership.full_name = full_name
+        membership.role = role
     membership.status = MembershipStatus.INVITED
     token = await issue_token(
         db, user.id, TokenPurpose.INVITE, timedelta(days=settings.invite_days), school_id

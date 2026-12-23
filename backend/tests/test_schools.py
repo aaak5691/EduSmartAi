@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from app import database
 from app.database import check_database_role, session_factory, set_context
 from app.models import Base
-from tests.conftest import OWNER_URL, SchoolFixture, World, link_token
+from tests.conftest import OWNER_URL, SchoolFixture, World, call, link_token, set_up_records
 
 STAFF_ROLES = ["school_admin", "accountant", "teacher"]
 
@@ -157,6 +157,16 @@ OTHER_SCHOOL_ROWS = {
     "user_tokens": "school_id = :school",
     "recovery_codes": "user_id IN (SELECT user_id FROM memberships WHERE school_id = :school)",
     "audit_events": "school_id = :school",
+    "academic_years": "school_id = :school",
+    "classes": "school_id = :school",
+    "subjects": "school_id = :school",
+    "sections": "school_id = :school",
+    "teacher_assignments": "school_id = :school",
+    "students": "school_id = :school",
+    "guardians": "school_id = :school",
+    "student_guardians": "school_id = :school",
+    "enrolments": "school_id = :school",
+    "consents": "school_id = :school",
 }
 UPDATES = {
     "schools": "name = 'x'",
@@ -166,6 +176,16 @@ UPDATES = {
     "user_tokens": "used_at = NULL",
     "recovery_codes": "used_at = NULL",
     "audit_events": "action = 'x'",
+    "academic_years": "name = 'x'",
+    "classes": "name = 'x'",
+    "subjects": "name = 'x'",
+    "sections": "name = 'x'",
+    "teacher_assignments": "section_id = section_id",
+    "students": "full_name = 'x'",
+    "guardians": "membership_id = NULL",
+    "student_guardians": "relationship = 'x'",
+    "enrolments": "section_id = section_id",
+    "consents": "action = 'withdrawn'",
 }
 INSERTS = {
     "schools": "(id, name, board, timezone) VALUES (:id, 'x', 'x', 'UTC')",
@@ -179,7 +199,27 @@ INSERTS = {
     "recovery_codes": "(id, user_id, code_hash) VALUES (:id, :user, 'x')",
     "audit_events": "(school_id, actor_user_id, actor_email, action, details)"
     " VALUES (:school, :user, 'x', 'x', '{}')",
+    "academic_years": "(id, school_id, name, starts_on, ends_on, is_current)"
+    " VALUES (:id, :school, 'x', '2026-01-01', '2026-12-31', false)",
+    "classes": "(id, school_id, name) VALUES (:id, :school, 'x')",
+    "subjects": "(id, school_id, name) VALUES (:id, :school, 'x')",
+    "sections": "(id, school_id, academic_year_id, class_id, name)"
+    " VALUES (:id, :school, :id, :id, 'x')",
+    "teacher_assignments": "(id, school_id, section_id, subject_id, membership_id)"
+    " VALUES (:id, :school, :id, :id, :id)",
+    "students": "(id, school_id, admission_number, full_name, date_of_birth)"
+    " VALUES (:id, :school, 'x', 'x', '2015-01-01')",
+    "guardians": "(id, school_id, full_name) VALUES (:id, :school, 'x')",
+    "student_guardians": "(id, school_id, student_id, guardian_id, relationship)"
+    " VALUES (:id, :school, :id, :id, 'x')",
+    "enrolments": "(id, school_id, student_id, academic_year_id, section_id)"
+    " VALUES (:id, :school, :id, :id, :id)",
+    "consents": "(school_id, student_id, guardian_id, purpose, version, action, decided_on,"
+    " recorded_by_user_id, recorded_by_email)"
+    " VALUES (:school, :user, :user, 'x', 'x', 'given', '2026-01-01', :user, 'x')",
 }
+# The web app may delete these within its own school. Every other table refuses.
+DELETABLE = {"classes", "subjects", "sections", "teacher_assignments", "student_guardians"}
 
 
 def test_every_table_is_covered_by_the_isolation_test() -> None:
@@ -187,11 +227,28 @@ def test_every_table_is_covered_by_the_isolation_test() -> None:
     assert tables == set(OTHER_SCHOOL_ROWS) == set(UPDATES) == set(INSERTS)
 
 
+async def fill_every_table(world: World, school: SchoolFixture) -> None:
+    records = await set_up_records(school)
+    await records.assign(await world.hire(school, "teacher"))
+    student = await records.add_student("1")
+    guardian = (await records.student(student))["guardians"][0]["id"]
+    await call(
+        records.client,
+        "POST",
+        f"/students/{student}/consents",
+        guardian_id=guardian,
+        purpose="Photos",
+        version="1",
+        decided_on="2026-01-01",
+    )
+
+
 @pytest.mark.parametrize("table", sorted(Base.metadata.tables))
 async def test_database_refuses_another_schools_rows(
     world: World, owner: AsyncEngine, table: str
 ) -> None:
     ours, theirs = await world.make_school(), await world.make_school()
+    await fill_every_table(world, theirs)
     query = f"SELECT id::text FROM {table} WHERE {OTHER_SCHOOL_ROWS[table]}"
     async with owner.connect() as connection:
         their_rows = list(await connection.scalars(text(query), {"school": theirs.id}))
@@ -220,8 +277,12 @@ async def test_database_refuses_another_schools_rows(
 
     async with session_factory() as db:
         await set_context(db, "school", school_id=uuid.UUID(ours.id), user_id=our_user)
-        with pytest.raises(DBAPIError, match="permission denied"):
-            await db.execute(text(f"DELETE FROM {table} WHERE id::text = ANY(:rows)"), rows)
+        statement = text(f"DELETE FROM {table} WHERE id::text = ANY(:rows)")
+        if table in DELETABLE:
+            assert (await db.execute(statement, rows)).rowcount == 0
+        else:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                await db.execute(statement, rows)
 
     async with session_factory() as db:
         await set_context(db, "school", school_id=uuid.UUID(ours.id), user_id=our_user)

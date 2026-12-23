@@ -20,7 +20,7 @@ You need Python 3.13, Node 22 and PostgreSQL 16.
 4. Create the first platform admin. This prints a link for choosing a password:
 
    ```sh
-   python -m app.cli you@example.com
+   python -m app.cli create-platform-admin you@example.com
    ```
 
 5. Start the API with `uvicorn app.main:app --reload`.
@@ -33,6 +33,16 @@ You need Python 3.13, Node 22 and PostgreSQL 16.
    ```
 
 Without a mail server, the API prints each email, including its link, in its log.
+
+## Reset a lost second step
+
+If an admin loses both their authenticator app and their recovery codes, first make sure it is really them. Then run this on the server:
+
+```sh
+python -m app.cli reset-second-step admin@example.com
+```
+
+It signs them out everywhere. They still need their password, and set up a new authenticator at the next sign-in. The school's activity log records it.
 
 ## Test it
 
@@ -49,6 +59,13 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - PostgreSQL row-level security refuses other schools' rows, even if a query forgets its filter.
 - The API will not start with a database role that bypasses these rules.
 - A new table needs its policies in the migration and an entry in `tests/test_schools.py`. A test fails until it has one.
+
+## Who can see students
+
+- Admins change student records. Accountants read them. Platform admins cannot open them.
+- Teachers see the students of the sections they are assigned to in the current year.
+- Parents see the children whose guardian record is linked to their account (`guardians.membership_id`). Staff can be parents too.
+- The activity log names students by admission number only, because its entries cannot be erased.
 
 ## Hosting
 

@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.deps import CurrentUser
 from app.models import AuditEvent, User
 
 
@@ -28,4 +29,19 @@ async def record(
             ip_address=ip_address,
         )
         .inline()
+    )
+
+
+async def record_change(
+    db: AsyncSession, current: CurrentUser, action: str, details: dict[str, Any]
+) -> None:
+    """For changes to school records. Name students by admission number, never by name:
+    the log cannot be erased."""
+    await record(
+        db,
+        current.user,
+        action,
+        school_id=current.school_id,
+        ip_address=current.ip_address,
+        details=details,
     )

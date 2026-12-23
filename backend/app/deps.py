@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated
@@ -28,6 +29,12 @@ class CurrentUser:
     school: School | None
     schools: list[School]
     ip_address: str | None
+
+    @property
+    def school_id(self) -> uuid.UUID:
+        if self.school is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Open a school first.")
+        return self.school.id
 
     @property
     def permissions(self) -> frozenset[Permission]:

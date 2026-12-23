@@ -4,9 +4,12 @@ import { errorText, publicPost, refreshSession, request, ROLE_NAMES, setAccessTo
 import type { Me } from "./api";
 import { AcceptInvite, ForgotPassword, ResetPassword } from "./pages/LinkPages";
 import { AuditLog } from "./pages/AuditLog";
+import { MyChildren, MyClasses } from "./pages/Mine";
 import { Schools } from "./pages/Schools";
+import { Setup } from "./pages/Setup";
 import { SignIn } from "./pages/SignIn";
 import { StaffPage } from "./pages/StaffPage";
+import { Students } from "./pages/Students";
 import { Alert, Card, useAction } from "./ui";
 
 function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void>; onSignedOut: () => void }) {
@@ -14,8 +17,16 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
   const can = (permission: string) => me.permissions.includes(permission);
   const pages = [
     ...(can("platform.manage_schools") ? [{ path: "/schools", name: "Schools", element: <Schools /> }] : []),
+    ...(can("sections.view_assigned") ? [{ path: "/my-classes", name: "My classes", element: <MyClasses /> }] : []),
+    ...(can("students.view")
+      ? [{ path: "/students", name: "Students", element: <Students canEdit={can("students.manage")} /> }]
+      : []),
+    ...(can("academics.manage") ? [{ path: "/setup", name: "Setup", element: <Setup /> }] : []),
     ...(can("staff.manage") ? [{ path: "/staff", name: "Staff", element: <StaffPage reloadMe={reload} /> }] : []),
     ...(can("audit.view") ? [{ path: "/activity", name: "Activity log", element: <AuditLog /> }] : []),
+    ...(me.has_children || me.role === "parent"
+      ? [{ path: "/my-children", name: "My children", element: <MyChildren /> }]
+      : []),
   ];
   const home = pages[0]?.path;
 
@@ -71,7 +82,7 @@ function Shell({ me, reload, onSignedOut }: { me: Me; reload: () => Promise<void
         {error && <Alert>{error}</Alert>}
         <Routes>
           {pages.map((page) => (
-            <Route key={page.path} path={page.path} element={page.element} />
+            <Route key={page.path} path={`${page.path}/*`} element={page.element} />
           ))}
           <Route
             path="*"

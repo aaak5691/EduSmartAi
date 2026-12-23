@@ -1,6 +1,6 @@
-import { useId, useState } from "react";
-import type { FormEvent, InputHTMLAttributes, ReactNode } from "react";
-import { errorText } from "./api";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { FormEvent, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import { errorText, request } from "./api";
 
 export function Field({
   label,
@@ -17,6 +17,22 @@ export function Field({
           {hint}
         </small>
       )}
+    </div>
+  );
+}
+
+export function Select({
+  label,
+  children,
+  ...select
+}: { label: string; children: ReactNode } & SelectHTMLAttributes<HTMLSelectElement>) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} {...select}>
+        {children}
+      </select>
     </div>
   );
 }
@@ -46,6 +62,104 @@ export function useAction() {
     }
   }
   return { busy, error, run };
+}
+
+/** Loads a path again whenever it changes. A null path loads nothing. */
+export function useLoad<T>(path: string | null) {
+  const [loaded, setLoaded] = useState<{ path: string; data: T } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  const reload = useCallback(async () => {
+    const turn = ++latest.current;
+    setError(null);
+    if (path === null) return null;
+    try {
+      const data = await request<T>("GET", path);
+      if (turn === latest.current) setLoaded({ path, data });
+      return data;
+    } catch (caught) {
+      if (turn === latest.current) setError(errorText(caught));
+      return null;
+    }
+  }, [path]);
+  useEffect(() => void reload(), [reload]);
+
+  return { data: loaded?.path === path ? loaded.data : null, error, reload };
+}
+
+/** A form behind a heading. It closes once the form is saved. */
+export function FormPanel({
+  title,
+  submit,
+  onSubmit,
+  children,
+}: {
+  title: string;
+  submit: string;
+  onSubmit: (values: Record<string, string>) => Promise<void>;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open && (
+        <ActionForm
+          submit={submit}
+          onSubmit={async (values) => {
+            await onSubmit(values);
+            setOpen(false);
+          }}
+        >
+          {children}
+        </ActionForm>
+      )}
+    </details>
+  );
+}
+
+/** Asks once more before doing something that takes access or records away. */
+export function ConfirmButton({
+  name,
+  confirm,
+  busy,
+  onConfirm,
+}: {
+  name: string;
+  confirm: string;
+  busy: boolean;
+  onConfirm: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  if (!asking)
+    return (
+      <button type="button" className="secondary" disabled={busy} onClick={() => setAsking(true)}>
+        {name}
+      </button>
+    );
+  return (
+    <>
+      <button
+        type="button"
+        className="danger"
+        disabled={busy}
+        onClick={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+      >
+        {confirm}
+      </button>
+      <button type="button" className="secondary" onClick={() => setAsking(false)}>
+        Cancel
+      </button>
+    </>
+  );
+}
+
+export function formatDate(day: string) {
+  return new Date(`${day}T00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 }
 
 export function ActionForm({
