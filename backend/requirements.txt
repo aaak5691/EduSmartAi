@@ -10,3 +10,5 @@ argon2-cffi>=25.1,<26
 cryptography>=50,<51
 pyotp>=2.12,<3
 tzdata>=2026.6
+fpdf2>=2.9,<3
+uharfbuzz>=0.57,<1

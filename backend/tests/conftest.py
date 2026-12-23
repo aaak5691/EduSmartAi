@@ -72,7 +72,7 @@ def link_token(body: str) -> str:
     return match.group(1)
 
 
-async def call(client: AsyncClient, method: str, path: str, **body: Any) -> Any:
+async def call(client: AsyncClient, method: str, path: str, /, **body: Any) -> Any:
     """For steps that must work. Tests of refusals use the client directly."""
     response = await client.request(method, path, json=body or None)
     assert response.is_success, f"{method} {path}: {response.text}"
@@ -231,6 +231,31 @@ class Records:
             staff_id=await self.staff_id(teacher.email),
         )
         return assignment["id"]
+
+    async def add_structure(
+        self, terms: list[tuple[str, str, str]], replaces: str | None = None
+    ) -> dict[str, Any]:
+        """Each term is a name, a due date and a tuition amount."""
+        await call(
+            self.client,
+            "POST",
+            "/fees/structures",
+            academic_year_id=self.year,
+            class_id=self.class_id,
+            replaces_id=replaces,
+            instalments=[
+                {"name": name, "due_on": due_on, "items": [{"name": "Tuition", "amount": amount}]}
+                for name, due_on, amount in terms
+            ],
+        )
+        return (await call(self.client, "GET", "/fees/structures"))[0]
+
+    async def charge(self, terms: list[tuple[str, str, str]]) -> dict[str, Any]:
+        """Adds a structure and creates the dues of every term."""
+        structure = await self.add_structure(terms)
+        for instalment in structure["instalments"]:
+            await call(self.client, "POST", "/fees/dues", instalment_id=instalment["id"])
+        return structure
 
 
 async def set_up_records(school: SchoolFixture) -> Records:

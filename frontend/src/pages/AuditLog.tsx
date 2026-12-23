@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { request, ROLE_NAMES } from "../api";
-import type { AuditEvent, Role } from "../api";
-import { Alert, formatDate, useAction } from "../ui";
+import { METHOD_NAMES, request, ROLE_NAMES } from "../api";
+import type { AuditEvent, PaymentMethod, Role } from "../api";
+import { Alert, formatDate, formatMoney, useAction } from "../ui";
 
 const PAGE_SIZE = 50;
 
 const role = (value: string) => ROLE_NAMES[value as Role] ?? value;
 
 const because = (d: Record<string, string>) => (d.reason ? `. Reason: ${d.reason}` : "");
+
+const method = (value: string) => METHOD_NAMES[value as PaymentMethod] ?? value;
+
+const concession = (d: Record<string, string>) =>
+  d.kind === "percentage" ? `${Number(d.value)}%` : formatMoney(d.value);
 
 const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> = {
   "auth.signed_in": () => "Signed in",
@@ -54,6 +59,18 @@ const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> 
     `Marked ${d.section} for ${formatDate(d.day)}: ${d.present} present, ${d.absent} absent, ${d.late} late${because(d)}`,
   "attendance.corrected": (d) =>
     `Changed attendance of student ${d.admission_number} on ${formatDate(d.day)} from ${d.from ?? "not marked"} to ${d.to}${because(d)}`,
+  "fees.structure_created": (d) => `Added fees for ${d.class}, ${d.year}: ${formatMoney(d.total)}`,
+  "fees.structure_changed": (d) => `Changed fees for ${d.class}, ${d.year}: now ${formatMoney(d.total)}`,
+  "fees.dues_created": (d) =>
+    `Charged ${d.instalment} to ${d.class}, ${d.year}: ${formatMoney(d.amount)} each, ${d.count} students`,
+  "fees.concession_given": (d) =>
+    `Gave student ${d.admission_number} a concession of ${concession(d)} on ${d.applies_to}${because(d)}`,
+  "fees.concession_withdrawn": (d) =>
+    `Withdrew the concession of ${concession(d)} from student ${d.admission_number}${because(d)}`,
+  "fees.payment_recorded": (d) =>
+    `Received ${formatMoney(d.amount)} by ${method(d.method)} for student ${d.admission_number}, receipt ${d.receipt}`,
+  "fees.payment_reversed": (d) =>
+    `Reversed receipt ${d.receipt} of ${formatMoney(d.amount)}, student ${d.admission_number}${because(d)}`,
   "consent.given": (d) => `Recorded consent for ${d.purpose}, student ${d.admission_number}`,
   "consent.withdrawn": (d) => `Recorded withdrawn consent for ${d.purpose}, student ${d.admission_number}`,
 };

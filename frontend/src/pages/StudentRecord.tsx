@@ -148,7 +148,8 @@ export function StudentRecord({ canEdit }: { canEdit: boolean }) {
         <>
           <h1>{student.full_name}</h1>
           <p>
-            Admission number {student.admission_number}. Born {formatDate(student.date_of_birth)}.
+            Admission number {student.admission_number}. Born {formatDate(student.date_of_birth)}.{" "}
+            <Link to={`/fees/students/${student.id}`}>Fees</Link>
           </p>
           {canEdit && (
             <FormPanel

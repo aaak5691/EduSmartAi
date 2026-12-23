@@ -189,6 +189,115 @@ export interface ChildMonth extends AttendanceTotals {
   days: { day: string; status: AttendanceStatus | "holiday"; holiday: string | null }[];
 }
 
+/** Rupees as text, such as "1200.50", so nothing is rounded on the way. */
+export type Money = string;
+
+export type PaymentMethod = "cash" | "upi" | "cheque" | "bank_transfer";
+
+export const METHOD_NAMES: Record<PaymentMethod, string> = {
+  cash: "Cash",
+  upi: "UPI",
+  cheque: "Cheque",
+  bank_transfer: "Bank transfer",
+};
+
+export interface FeeStructure {
+  id: string;
+  class_id: string;
+  class_name: string;
+  in_use: boolean;
+  replaced_at: string | null;
+  total: Money;
+  instalments: {
+    id: string;
+    name: string;
+    due_on: string;
+    total: Money;
+    items: { name: string; amount: Money }[];
+    not_charged: number;
+  }[];
+}
+
+export interface Due {
+  id: string;
+  year: string;
+  class_name: string;
+  instalment: string;
+  due_on: string;
+  amount: Money;
+  concession: Money;
+  paid: Money;
+  balance: Money;
+  overdue: boolean;
+}
+
+export interface PaymentEntry {
+  id: string;
+  kind: "payment" | "reversal";
+  receipt: string;
+  method: PaymentMethod;
+  amount: Money;
+  reference: string | null;
+  received_on: string;
+  reversed: boolean;
+}
+
+export interface StaffPaymentEntry extends PaymentEntry {
+  reason: string | null;
+  recorded_by_email: string;
+}
+
+export interface FeeAccount<Entry = PaymentEntry> {
+  full_name: string;
+  admission_number: string;
+  balance: Money;
+  overdue: Money;
+  dues: Due[];
+  payments: Entry[];
+}
+
+export interface StaffFeeAccount extends FeeAccount<StaffPaymentEntry> {
+  concessions: {
+    id: string;
+    year: string;
+    instalment: string | null;
+    kind: "amount" | "percentage";
+    value: Money;
+    total: Money;
+    reason: string;
+    created_by_email: string;
+    created_at: string;
+    withdrawn_at: string | null;
+    withdrawn_reason: string | null;
+  }[];
+}
+
+export interface DayCollection {
+  day: string;
+  today: string;
+  totals: { method: PaymentMethod; received: Money; reversed: Money; net: Money }[];
+  net: Money;
+  entries: (StaffPaymentEntry & { student_id: string; full_name: string; admission_number: string })[];
+}
+
+export interface Outstanding {
+  balance: Money;
+  overdue: Money;
+  classes: {
+    class_name: string | null;
+    balance: Money;
+    overdue: Money;
+    students: {
+      student_id: string;
+      full_name: string;
+      admission_number: string;
+      section: string | null;
+      balance: Money;
+      overdue: Money;
+    }[];
+  }[];
+}
+
 export type SignInResult =
   | { status: "signed_in"; access_token: string }
   | { status: "code_required" | "setup_required"; challenge: string };

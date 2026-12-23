@@ -1,6 +1,7 @@
 import enum
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -11,6 +12,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Index,
+    Numeric,
     UniqueConstraint,
     false,
     func,
@@ -44,10 +46,26 @@ class AttendanceStatus(enum.StrEnum):
     LATE = "late"
 
 
+class PaymentMethod(enum.StrEnum):
+    CASH = "cash"
+    UPI = "upi"
+    CHEQUE = "cheque"
+    BANK_TRANSFER = "bank_transfer"
+
+
+class ConcessionKind(enum.StrEnum):
+    AMOUNT = "amount"
+    PERCENTAGE = "percentage"
+
+
 class Base(DeclarativeBase):
     # RETURNING would need SELECT rights on rows the current scope may only insert.
     __mapper_args__ = {"eager_defaults": False}
-    type_annotation_map = {datetime: DateTime(timezone=True), dict[str, Any]: JSONB}
+    type_annotation_map = {
+        datetime: DateTime(timezone=True),
+        dict[str, Any]: JSONB,
+        Decimal: Numeric(12, 2),
+    }
 
 
 class School(Base):
@@ -417,3 +435,222 @@ class AttendanceRecord(Base):
     student_id: Mapped[uuid.UUID]
     day: Mapped[date]
     status: Mapped[str]
+
+
+class FeeStructure(Base):
+    """What one class pays in one year. A structure with dues is never changed: a new version
+    replaces it, and existing dues keep pointing at the old one."""
+
+    __tablename__ = "fee_structures"
+    __table_args__ = (
+        UniqueConstraint("school_id", "academic_year_id", "id", name="uq_fee_structures_year_id"),
+        _school_fk(["academic_year_id"], "academic_years", ["id"]),
+        _school_fk(["class_id"], "classes", ["id"]),
+        Index(
+            "uq_fee_structures_active",
+            "academic_year_id",
+            "class_id",
+            unique=True,
+            postgresql_where=text("replaced_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    academic_year_id: Mapped[uuid.UUID]
+    class_id: Mapped[uuid.UUID]
+    created_by_email: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    replaced_at: Mapped[datetime | None]
+
+
+class FeeInstalment(Base):
+    __tablename__ = "fee_instalments"
+    __table_args__ = (
+        UniqueConstraint("structure_id", "number", name="uq_fee_instalments_number"),
+        UniqueConstraint("school_id", "id", name="uq_fee_instalments_school_id"),
+        UniqueConstraint(
+            "school_id", "academic_year_id", "number", "id", name="uq_fee_instalments_year_number"
+        ),
+        _school_fk(
+            ["academic_year_id", "structure_id"], "fee_structures", ["academic_year_id", "id"]
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    academic_year_id: Mapped[uuid.UUID]
+    structure_id: Mapped[uuid.UUID]
+    number: Mapped[int]
+    name: Mapped[str]
+    due_on: Mapped[date]
+
+
+class FeeItem(Base):
+    __tablename__ = "fee_items"
+    __table_args__ = (
+        UniqueConstraint("instalment_id", "position", name="uq_fee_items_position"),
+        CheckConstraint("amount > 0", name="ck_fee_items_amount"),
+        _school_fk(["instalment_id"], "fee_instalments", ["id"]),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    instalment_id: Mapped[uuid.UUID]
+    position: Mapped[int]
+    name: Mapped[str]
+    amount: Mapped[Decimal]
+
+
+class Invoice(Base):
+    """One student's due for one instalment. Insert only. What is left to pay is worked out from
+    the concession and payment lines (app/fees.py).
+
+    The instalment number is repeated here, so the database allows one due per student per
+    instalment, even after the structure is replaced or the student changes class.
+    """
+
+    __tablename__ = "invoices"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_invoices_school_id"),
+        UniqueConstraint(
+            "student_id",
+            "academic_year_id",
+            "instalment_number",
+            name="uq_invoices_student_instalment",
+        ),
+        CheckConstraint("amount > 0", name="ck_invoices_amount"),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(
+            ["academic_year_id", "instalment_number", "instalment_id"],
+            "fee_instalments",
+            ["academic_year_id", "number", "id"],
+        ),
+        Index("ix_invoices_instalment_id", "instalment_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    academic_year_id: Mapped[uuid.UUID]
+    instalment_number: Mapped[int]
+    instalment_id: Mapped[uuid.UUID]
+    amount: Mapped[Decimal]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Concession(Base):
+    """For one due, or without an invoice for every due of the year, including later ones."""
+
+    __tablename__ = "concessions"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_concessions_school_id"),
+        CheckConstraint(
+            "value > 0 AND (kind = 'amount' OR (kind = 'percentage' AND value <= 100))",
+            name="ck_concessions_value",
+        ),
+        CheckConstraint(
+            "num_nulls(withdrawn_at, withdrawn_by_email, withdrawn_reason) IN (0, 3)",
+            name="ck_concessions_withdrawn",
+        ),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(["academic_year_id"], "academic_years", ["id"]),
+        _school_fk(["invoice_id"], "invoices", ["id"]),
+        Index("ix_concessions_student_id", "student_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    academic_year_id: Mapped[uuid.UUID]
+    invoice_id: Mapped[uuid.UUID | None]
+    kind: Mapped[str]
+    value: Mapped[Decimal]
+    reason: Mapped[str]
+    created_by_email: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    withdrawn_at: Mapped[datetime | None]
+    withdrawn_by_email: Mapped[str | None]
+    withdrawn_reason: Mapped[str | None]
+
+
+class ConcessionLine(Base):
+    """How much a concession takes off one due. Does not count once it is withdrawn."""
+
+    __tablename__ = "concession_lines"
+    __table_args__ = (
+        UniqueConstraint("concession_id", "invoice_id", name="uq_concession_lines"),
+        CheckConstraint("amount > 0", name="ck_concession_lines_amount"),
+        _school_fk(["concession_id"], "concessions", ["id"]),
+        _school_fk(["invoice_id"], "invoices", ["id"]),
+        Index("ix_concession_lines_invoice_id", "invoice_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    concession_id: Mapped[uuid.UUID]
+    invoice_id: Mapped[uuid.UUID]
+    amount: Mapped[Decimal]
+
+
+class Payment(Base):
+    """Insert only. A reversal is a new row with a negative amount and no receipt number."""
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("school_id", "id", name="uq_payments_school_id"),
+        UniqueConstraint("academic_year_id", "receipt_number", name="uq_payments_receipt_number"),
+        UniqueConstraint("school_id", "request_key", name="uq_payments_request_key"),
+        UniqueConstraint("reverses_id", name="uq_payments_reverses_id"),
+        CheckConstraint(
+            "method IN ('cash', 'upi', 'cheque', 'bank_transfer')", name="ck_payments_method"
+        ),
+        CheckConstraint(
+            "(reverses_id IS NULL AND amount > 0 AND receipt_number > 0"
+            " AND receipt_number IS NOT NULL AND request_key IS NOT NULL)"
+            " OR (reverses_id IS NOT NULL AND amount < 0 AND receipt_number IS NULL"
+            " AND reason IS NOT NULL)",
+            name="ck_payments_kind",
+        ),
+        _school_fk(["student_id"], "students", ["id"]),
+        _school_fk(["academic_year_id"], "academic_years", ["id"]),
+        _school_fk(["reverses_id"], "payments", ["id"]),
+        Index("ix_payments_student_id", "student_id"),
+        Index("ix_payments_school_id_received_on", "school_id", "received_on"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    student_id: Mapped[uuid.UUID]
+    # The current year when the money came in. Receipts are numbered within it.
+    academic_year_id: Mapped[uuid.UUID]
+    receipt_number: Mapped[int | None]
+    # Made by the browser for each payment form, so sending it twice saves one payment.
+    request_key: Mapped[uuid.UUID | None]
+    reverses_id: Mapped[uuid.UUID | None]
+    method: Mapped[str]
+    amount: Mapped[Decimal]
+    reference: Mapped[str | None]
+    reason: Mapped[str | None]
+    received_on: Mapped[date]
+    recorded_by_email: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class PaymentLine(Base):
+    """The part of a payment that went to one due. Negative for a reversal."""
+
+    __tablename__ = "payment_lines"
+    __table_args__ = (
+        UniqueConstraint("payment_id", "invoice_id", name="uq_payment_lines"),
+        CheckConstraint("amount <> 0", name="ck_payment_lines_amount"),
+        _school_fk(["payment_id"], "payments", ["id"]),
+        _school_fk(["invoice_id"], "invoices", ["id"]),
+        Index("ix_payment_lines_invoice_id", "invoice_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    school_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schools.id"))
+    payment_id: Mapped[uuid.UUID]
+    invoice_id: Mapped[uuid.UUID]
+    amount: Mapped[Decimal]

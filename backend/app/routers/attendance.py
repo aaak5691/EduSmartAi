@@ -1,7 +1,5 @@
 """US-3.1 holidays, US-3.2 and 3.3 marking, US-3.4 unmarked sections, US-3.5 monthly summary."""
 
-import csv
-import io
 import uuid
 from datetime import date
 from typing import Annotated
@@ -13,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit import record_change
 from app.calendar_months import HolidayCalendar, Month, MonthQuery, totals
+from app.csv_files import csv_response
 from app.database import Db
 from app.deps import CurrentUser, SignedInUser, require
 from app.models import (
@@ -526,38 +525,24 @@ async def get_month(
     return await _section_month(db, current, section_id, month)
 
 
-def _csv_text(value: str) -> str:
-    """Stops a spreadsheet from running a name as a formula."""
-    return f"'{value}" if value.startswith(("=", "+", "-", "@")) else value
-
-
 @router.get("/sections/{section_id}/month/export")
 async def export_month(
     section_id: uuid.UUID, current: Marker, db: Db, month: MonthQuery = None
 ) -> Response:
     summary = await _section_month(db, current, section_id, month)
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        ["admission_number", "full_name", "present", "absent", "late", "percentage", "below_limit"]
-    )
-    for student in summary.students:
-        writer.writerow(
+    return csv_response(
+        f"attendance-{summary.month}",
+        ["admission_number", "full_name", "present", "absent", "late", "percentage", "below_limit"],
+        (
             [
-                _csv_text(student.admission_number),
-                _csv_text(student.full_name),
+                student.admission_number,
+                student.full_name,
                 student.present,
                 student.absent,
                 student.late,
-                "" if student.percentage is None else student.percentage,
+                student.percentage,
                 "yes" if student.below_threshold else "no",
             ]
-        )
-    return Response(
-        # The mark at the start lets Excel read names in every script.
-        output.getvalue().encode("utf-8-sig"),
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": f'attachment; filename="attendance-{summary.month}.csv"'
-        },
+            for student in summary.students
+        ),
     )

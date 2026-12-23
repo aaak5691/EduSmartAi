@@ -9,6 +9,8 @@ from app.routers import (
     attendance,
     audit_events,
     auth,
+    fee_accounts,
+    fees,
     mine,
     platform,
     staff,
@@ -35,6 +37,8 @@ for module in (
     student_import,
     students,
     attendance,
+    fees,
+    fee_accounts,
     mine,
     audit_events,
 ):

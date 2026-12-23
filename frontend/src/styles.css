@@ -279,6 +279,7 @@ input[type="checkbox"] {
 .row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: start;
   gap: 0 1rem;
 }
 
@@ -459,4 +460,24 @@ tr.low {
 
 .calendar .holiday {
   background: #e3e8f4;
+}
+
+.sums {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 1rem;
+  margin: 0;
+}
+
+.sums dd {
+  margin: 0;
+  text-align: right;
+}
+
+.entry {
+  display: grid;
+}
+
+input[readonly] {
+  background: var(--ground);
 }
