@@ -18,7 +18,7 @@ from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import mailer
+from app import mailer, monitoring
 from app.calendar_months import HolidayCalendar
 from app.config import settings
 from app.database import session_factory, set_context
@@ -77,11 +77,17 @@ async def run_forever() -> None:
         )
         if check_fees:
             fees_checked_at = now()
+        monitoring.beat("messages")
         try:
             await run_once(check_fees=check_fees)
-        except Exception:
+        except Exception as error:
             logger.exception("Background work failed. It is tried again shortly.")
+            _note_failure("Messages", error)
         await asyncio.sleep(POLL_SECONDS)
+
+
+def _note_failure(work: str, error: Exception) -> None:
+    monitoring.note(monitoring.Trouble.WORK, f"{work}: {type(error).__name__}")
 
 
 async def run_once(*, check_fees: bool = True) -> None:
@@ -91,23 +97,27 @@ async def run_once(*, check_fees: bool = True) -> None:
         await set_context(db, "platform")
         schools = list(await db.scalars(select(School).order_by(School.id)))
     for school in schools:
+        monitoring.beat("messages")
         try:
             await _publish_scheduled(school)
             await _create_absence_alerts(school)
             if check_fees:
                 await _create_fee_reminders(school)
                 await _delete_unused_files(school)
-        except Exception:
+        except Exception as error:
             logger.exception("Could not prepare messages for school %s", school.id)
+            _note_failure(f"Preparing messages for school {school.id}", error)
     waiting = schools
     while waiting:
         still_waiting = []
         for school in waiting:
+            monitoring.beat("messages")
             try:
                 if await _send_batch(school):
                     still_waiting.append(school)
-            except Exception:
+            except Exception as error:
                 logger.exception("Could not send messages for school %s", school.id)
+                _note_failure(f"Sending messages for school {school.id}", error)
         waiting = still_waiting
 
 
@@ -298,6 +308,13 @@ async def _delete_unused_files(school: School) -> None:
 # Sending
 
 
+def _note_unsent(school: School) -> None:
+    monitoring.note(
+        monitoring.Trouble.EMAIL,
+        f"school {school.id}. The school sees which ones under Notices, Delivery status.",
+    )
+
+
 async def _send_batch(school: School) -> bool:
     """Claims some emails, sends them, then records the results. Returns whether any was
     claimed. No transaction stays open while the mail server is being talked to."""
@@ -323,6 +340,7 @@ async def _send_batch(school: School) -> bool:
             if notification.email_attempts >= MAX_ATTEMPTS:
                 # The server stopped during the last attempt.
                 notification.email_status = EmailStatus.FAILED
+                _note_unsent(school)
                 continue
             email = await _prepare(db, school, notification)
             if email:
@@ -346,6 +364,7 @@ async def _send_batch(school: School) -> bool:
                 change = {"email_status": EmailStatus.SENT, "emailed_at": now()}
             elif attempts >= MAX_ATTEMPTS:
                 change = {"email_status": EmailStatus.FAILED}
+                _note_unsent(school)
             else:
                 change = {"next_attempt_at": now() + RETRY_DELAYS[attempts - 1]}
             await db.execute(

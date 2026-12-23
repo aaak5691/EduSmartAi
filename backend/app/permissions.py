@@ -19,6 +19,7 @@ class Permission(enum.StrEnum):
     NOTICES_MANAGE = "notices.manage"
     PAPERS_WRITE = "papers.write"
     AI_USAGE_VIEW = "ai_usage.view"
+    SCHOOL_EXPORT = "school.export"
     PLATFORM_MANAGE_SCHOOLS = "platform.manage_schools"
 
 
@@ -37,6 +38,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.FEES_GIVE_CONCESSION,
             Permission.NOTICES_MANAGE,
             Permission.AI_USAGE_VIEW,
+            Permission.SCHOOL_EXPORT,
         }
     ),
     # Accountants cannot give concessions, so nobody can both reduce a fee and hide the cash,

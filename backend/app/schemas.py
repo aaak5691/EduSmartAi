@@ -26,6 +26,7 @@ from app.models import (
     EmailStatus,
     JobKind,
     JobStatus,
+    MaintenanceKind,
     MembershipStatus,
     NotificationKind,
     PaymentMethod,
@@ -133,6 +134,8 @@ class Me(Output):
     permissions: list[str]
     has_children: bool
     unread_messages: int
+    # An admin of a school that has not marked attendance yet starts at the setup guide.
+    is_new_school: bool
     schools: list[SchoolSummary]
 
 
@@ -1042,3 +1045,35 @@ class AiUse(Output):
     monthly_limit: Decimal
     cost: Decimal
     teachers: list[TeacherAiUse]
+
+
+class GuideProgress(Output):
+    """Whether each step of the setup guide is done."""
+
+    year: bool
+    classes: bool
+    staff: bool
+    teachers: bool
+    students: bool
+    attendance: bool
+    parents: bool
+    fees: bool
+    notices: bool
+
+
+class MaintenanceRunOut(Output):
+    kind: MaintenanceKind
+    finished_at: datetime
+    seconds: int
+    details: dict[str, Any]
+
+
+class SystemStatus(Output):
+    database: bool
+    background_work: bool
+    email: bool
+    alert_email: str | None
+    backup_overdue: bool
+    restore_test_overdue: bool
+    # The newest first.
+    runs: list[MaintenanceRunOut]

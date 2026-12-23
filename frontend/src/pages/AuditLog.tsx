@@ -79,6 +79,7 @@ const DESCRIPTIONS: Record<string, (details: Record<string, string>) => string> 
   "notice.posted": (d) => `Posted the notice ${d.title} to ${d.audience}`,
   "notice.scheduled": (d) => `Scheduled the notice ${d.title} to ${d.audience} for ${formatTime(d.at)}`,
   "notice.cancelled": (d) => `Cancelled the notice ${d.title}`,
+  "school.exported": () => "Downloaded all of the school's data",
   "consent.given": (d) => `Recorded consent for ${d.purpose}, student ${d.admission_number}`,
   "consent.withdrawn": (d) => `Recorded withdrawn consent for ${d.purpose}, student ${d.admission_number}`,
 };

@@ -923,7 +923,12 @@ async def test_a_service_that_does_not_answer(
 
 
 def test_production_uses_claude_only() -> None:
-    live = {"environment": "production", "smtp_host": "x", "app_url": "https://x.example"}
+    live = {
+        "environment": "production",
+        "smtp_host": "x",
+        "alert_email": "alerts@x.example",
+        "app_url": "https://x.example",
+    }
     base = settings.model_dump() | {"ai_provider": None}
     assert Settings(**(base | live)).ai_provider == "claude"
     assert Settings(**base).ai_provider == "nvidia"

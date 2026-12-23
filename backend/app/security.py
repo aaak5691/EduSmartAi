@@ -21,6 +21,8 @@ _hasher = PasswordHasher()
 _fernet = Fernet(settings.encryption_key)
 _UNKNOWN_USER_HASH = _hasher.hash(secrets.token_urlsafe(16))
 _TOTP_STEP_SECONDS = 30
+# Each takes 64 MB for a moment, so a flood of sign-ins must not run them all together.
+_hashing = asyncio.Semaphore(4)
 
 
 def now() -> datetime:
@@ -28,7 +30,8 @@ def now() -> datetime:
 
 
 async def hash_password(password: str) -> str:
-    return await asyncio.to_thread(_hasher.hash, password)
+    async with _hashing:
+        return await asyncio.to_thread(_hasher.hash, password)
 
 
 async def verify_password(password: str, password_hash: str | None) -> bool:
@@ -40,7 +43,8 @@ async def verify_password(password: str, password_hash: str | None) -> bool:
         except (VerificationError, InvalidHashError):
             return False
 
-    matches = await asyncio.to_thread(verify)
+    async with _hashing:
+        matches = await asyncio.to_thread(verify)
     return matches and password_hash is not None
 
 

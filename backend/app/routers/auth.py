@@ -6,16 +6,18 @@ from fastapi import APIRouter, BackgroundTasks, Cookie, HTTPException, Response,
 from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, identity, mailer
+from app import audit, identity, mailer, sign_in_limit
 from app.config import settings
 from app.database import Db, session_factory, set_context
 from app.deps import ClientIp, SignedInUser
 from app.models import (
+    AttendanceSession,
     Guardian,
     Membership,
     MembershipStatus,
     Notification,
     RecoveryCode,
+    Role,
     School,
     TokenPurpose,
     User,
@@ -130,6 +132,7 @@ async def _fail_sign_in(
     ip_address: str | None,
 ) -> None:
     """Count the attempt and commit, because the caller then raises."""
+    sign_in_limit.count(ip_address)
     if not _is_locked(user):
         if user.locked_until is not None:
             user.locked_until = None
@@ -189,11 +192,20 @@ async def _load_challenge(
 async def sign_in(
     payload: SignInRequest, response: Response, db: Db, ip_address: ClientIp
 ) -> SignInResponse:
+    sign_in_limit.check(ip_address)
+    await set_context(db, "auth")
+    user = await identity.find_user(db, payload.email)
+    password_hash = user.password_hash if user else None
+    # Checking a password is slow, so no database connection is held meanwhile.
+    await db.rollback()
+    password_ok = await verify_password(payload.password, password_hash)
     await set_context(db, "auth")
     user = await identity.find_user(db, payload.email, lock=True)
-    password_ok = await verify_password(payload.password, user.password_hash if user else None)
     if user is None:
+        sign_in_limit.count(ip_address)
         raise SIGN_IN_FAILED
+    # A password changed in between makes the old one wrong.
+    password_ok = password_ok and user.password_hash == password_hash
 
     await set_context(db, "auth", user_id=user.id)
     memberships = await identity.active_schools(db, user.id)
@@ -201,9 +213,7 @@ async def sign_in(
         await _fail_sign_in(db, user, memberships, ip_address)
         raise SIGN_IN_FAILED
     if not memberships and not user.is_platform_admin:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Your account is not active in any school."
-        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your account is not active in any school.")
 
     needs_second_step = (
         user.is_platform_admin
@@ -238,6 +248,7 @@ async def set_up_second_step(payload: ChallengeRequest, db: Db) -> SecondStepSet
 async def confirm_second_step(
     payload: SecondStepRequest, response: Response, db: Db, ip_address: ClientIp
 ) -> SecondStepConfirmed:
+    sign_in_limit.check(ip_address)
     user, memberships = await _load_challenge(db, payload.challenge)
     if user.totp_confirmed_at is not None or user.totp_secret_encrypted is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Start the second step setup again.")
@@ -262,6 +273,7 @@ async def confirm_second_step(
 async def verify_second_step(
     payload: SecondStepRequest, response: Response, db: Db, ip_address: ClientIp
 ) -> SignedIn:
+    sign_in_limit.check(ip_address)
     user, memberships = await _load_challenge(db, payload.challenge)
     if user.totp_confirmed_at is None or user.totp_secret_encrypted is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Set up the second step first.")
@@ -380,8 +392,12 @@ async def me(current: SignedInUser, db: Db) -> Me:
         )
     )
     unread = current.membership and await db.scalar(
-        select(func.count()).where(
-            *in_inbox(current.membership), Notification.read_at.is_(None)
+        select(func.count()).where(*in_inbox(current.membership), Notification.read_at.is_(None))
+    )
+    is_new_school = current.membership is not None and (
+        current.membership.role == Role.SCHOOL_ADMIN
+        and not await db.scalar(
+            select(exists().where(AttendanceSession.school_id == current.school_id))
         )
     )
     return Me(
@@ -392,6 +408,7 @@ async def me(current: SignedInUser, db: Db) -> Me:
         permissions=sorted(current.permissions),
         has_children=bool(has_children),
         unread_messages=unread or 0,
+        is_new_school=is_new_school,
         schools=[SchoolSummary.model_validate(school) for school in current.schools],
     )
 
@@ -489,7 +506,11 @@ async def _send_reset_link(email: str) -> None:
 
 
 @router.post("/forgot-password")
-async def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks) -> Message:
+async def forgot_password(
+    payload: ForgotPasswordRequest, background: BackgroundTasks, ip_address: ClientIp
+) -> Message:
+    sign_in_limit.check(ip_address)
+    sign_in_limit.count(ip_address)
     # The lookup runs after the reply, so neither the text nor the timing shows if the email exists.
     background.add_task(_send_reset_link, payload.email)
     return Message(message="If that email has an account, a reset link is on its way.")

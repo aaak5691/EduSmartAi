@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { request } from "../api";
+import { download, request } from "../api";
 import type { Academics, Named, Section, Staff, Year } from "../api";
 import { ActionForm, Alert, ConfirmButton, Field, FormPanel, formatDate, Select, useAction, useLoad } from "../ui";
 
@@ -303,6 +303,29 @@ function Sections({ academics }: { academics: Academics }) {
   );
 }
 
+function Export() {
+  const { busy, error, run } = useAction();
+  return (
+    <section>
+      <h2>Download everything</h2>
+      <p>
+        One ZIP file with your school's records as CSV files, which open in any spreadsheet: students, guardians,
+        attendance, fees, payments, notices with their attachments, staff and the activity log. Question papers stay
+        with their teachers.
+      </p>
+      <p>It holds personal details of every child, so keep it somewhere safe. Each download is in the activity log.</p>
+      {error && <Alert>{error}</Alert>}
+      <button
+        className="secondary"
+        disabled={busy}
+        onClick={() => void run(() => download("/export", `school-${new Date().toLocaleDateString("en-CA")}.zip`))}
+      >
+        {busy ? "Preparing the file" : "Download all data"}
+      </button>
+    </section>
+  );
+}
+
 export function Setup() {
   const { data, error, reload } = useLoad<Academics>("/academics");
   return (
@@ -316,6 +339,7 @@ export function Setup() {
           <NamedList title="Subjects" kind="subjects" example="Mathematics" items={data.subjects} reload={reload} />
           {/* The key loads the sections again after a class is renamed. */}
           <Sections key={JSON.stringify(data.classes)} academics={data} />
+          <Export />
         </>
       )}
     </>

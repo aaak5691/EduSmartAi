@@ -1,3 +1,4 @@
+import ipaddress
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
+from app.config import settings
 from app.database import Db, set_context
 from app.identity import active_schools
 from app.models import Membership, Role, School, User, UserSession
@@ -47,6 +49,15 @@ class CurrentUser:
 
 
 def client_ip(request: Request) -> str | None:
+    """Counted from the end of X-Forwarded-For, because visitors can send the start of it."""
+    if settings.trusted_proxies:
+        header = ",".join(request.headers.getlist("x-forwarded-for"))
+        addresses = [part.strip() for part in header.split(",")]
+        if len(addresses) >= settings.trusted_proxies:
+            try:
+                return str(ipaddress.ip_address(addresses[-settings.trusted_proxies]))
+            except ValueError:
+                return None
     return request.client.host if request.client else None
 
 

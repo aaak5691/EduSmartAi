@@ -5,23 +5,33 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, identity, mailer
+from app import audit, identity, mailer, monitoring
+from app.config import settings
 from app.database import Db, set_context
 from app.deps import CurrentUser, require
-from app.models import Membership, MembershipStatus, Role, School
+from app.models import (
+    MaintenanceKind,
+    MaintenanceRun,
+    Membership,
+    MembershipStatus,
+    Role,
+    School,
+)
 from app.permissions import Permission
 from app.schemas import (
     AdminInvite,
     AiLimit,
     InviteSent,
+    MaintenanceRunOut,
     SchoolCreate,
     SchoolCreated,
     SchoolListItem,
     SchoolOut,
+    SystemStatus,
 )
 from app.security import now
 
-router = APIRouter(prefix="/platform/schools", tags=["platform"])
+router = APIRouter(prefix="/platform", tags=["platform"])
 
 PlatformAdmin = Annotated[CurrentUser, Depends(require(Permission.PLATFORM_MANAGE_SCHOOLS))]
 
@@ -62,7 +72,7 @@ async def _invite_admin(
     return await mailer.send_invite(email, school.name, token)
 
 
-@router.get("")
+@router.get("/schools")
 async def list_schools(current: PlatformAdmin, db: Db) -> list[SchoolListItem]:
     await set_context(db, "platform", user_id=current.user.id)
     rows = await db.execute(select(School, _ACTIVE_ADMIN).order_by(School.name, School.id))
@@ -76,7 +86,7 @@ async def list_schools(current: PlatformAdmin, db: Db) -> list[SchoolListItem]:
     ]
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("/schools", status_code=status.HTTP_201_CREATED)
 async def create_school(payload: SchoolCreate, current: PlatformAdmin, db: Db) -> SchoolCreated:
     school = School(
         id=uuid.uuid4(),
@@ -100,7 +110,7 @@ async def create_school(payload: SchoolCreate, current: PlatformAdmin, db: Db) -
     return SchoolCreated(school=SchoolOut.model_validate(school), email_sent=email_sent)
 
 
-@router.put("/{school_id}/ai-limit", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/schools/{school_id}/ai-limit", status_code=status.HTTP_204_NO_CONTENT)
 async def set_ai_limit(
     school_id: uuid.UUID, payload: AiLimit, current: PlatformAdmin, db: Db
 ) -> None:
@@ -121,7 +131,7 @@ async def set_ai_limit(
     await db.commit()
 
 
-@router.post("/{school_id}/admin-invites", status_code=status.HTTP_201_CREATED)
+@router.post("/schools/{school_id}/admin-invites", status_code=status.HTTP_201_CREATED)
 async def invite_first_admin(
     school_id: uuid.UUID, payload: AdminInvite, current: PlatformAdmin, db: Db
 ) -> InviteSent:
@@ -139,4 +149,28 @@ async def invite_first_admin(
         )
     return InviteSent(
         email_sent=await _invite_admin(db, current, school, payload.email, payload.full_name)
+    )
+
+
+# US-7.1 and US-7.2
+
+
+@router.get("/system")
+async def get_system_status(current: PlatformAdmin, db: Db) -> SystemStatus:
+    parts = await monitoring.check_health()
+    last = await monitoring.last_runs()
+    await set_context(db, "platform", user_id=current.user.id)
+    runs = await db.scalars(
+        select(MaintenanceRun).order_by(MaintenanceRun.finished_at.desc()).limit(10)
+    )
+    return SystemStatus(
+        **parts,
+        alert_email=settings.alert_email,
+        backup_overdue=monitoring.is_overdue(
+            MaintenanceKind.BACKUP, last.get(MaintenanceKind.BACKUP)
+        ),
+        restore_test_overdue=monitoring.is_overdue(
+            MaintenanceKind.RESTORE_TEST, last.get(MaintenanceKind.RESTORE_TEST)
+        ),
+        runs=[MaintenanceRunOut.model_validate(run) for run in runs],
     )

@@ -34,6 +34,11 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
+      # The backup tests need the tools of the database's version. The machine has a newer one.
+      - run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-16
+          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - run: pytest
         env:
           EDUSMART_TEST_OWNER_URL: postgresql+asyncpg://postgres@localhost:5432/edusmart_test
