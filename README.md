@@ -85,6 +85,18 @@ EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusm
 - Payments fill the oldest due date first, and cannot be more than what is left to pay.
 - Receipts are drawn with the Noto fonts in `backend/app/fonts` (SIL Open Font License), which cover English and nine Indian scripts.
 
+## Notices and alerts
+
+- A notice goes to the whole school (all staff, and parents of this year's students), or to one class or section (its parents and assigned teachers). Each person gets it once. It cannot be changed or taken back after it goes out.
+- Parents hear of an absence on the same day, 15 minutes after the attendance was saved, so a teacher can correct a mistake first. An alert still waiting is cancelled if the mark is corrected.
+- Parents get one reminder before a fee is due and one after it is overdue. The school sets how many days before. A paid fee is not reminded.
+- Every message shows in the app. A person can turn email off, and important notices are emailed anyway.
+- `app/worker.py` does this work inside the API process, about every 20 seconds. The queue is the `notifications` table, so nothing is lost in a restart. A failed email is tried 3 more times, after 1, 5 and 30 minutes. Several API processes can run at once.
+- If the server stops right after an email is handed over, before that is saved, the email can go out twice.
+- Attachments are stored in the database: PDF, JPEG or PNG, up to 3 files of 5 MB each. Emails link to the app instead of carrying them.
+
 ## Hosting
+
+The API process must keep running for alerts to go out on time. On hosting that sleeps when idle, they wait until the next visit.
 
 Serve the frontend and `/api` from the same address, for example with a rewrite rule. The session cookie is not sent across sites.

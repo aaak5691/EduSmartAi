@@ -110,6 +110,7 @@ label {
 
 input,
 select,
+textarea,
 button,
 .button {
   min-height: 2.75rem;
@@ -119,7 +120,8 @@ button,
 }
 
 input:not([type="checkbox"]),
-select {
+select,
+textarea {
   width: 100%;
   color: inherit;
   background: var(--surface);
@@ -257,6 +259,7 @@ code,
 }
 
 input[type="checkbox"] {
+  flex-shrink: 0;
   width: 1.25rem;
   min-height: 1.25rem;
 }
@@ -478,6 +481,36 @@ tr.low {
   display: grid;
 }
 
+.message {
+  margin: 0 0 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+summary.item .muted {
+  display: block;
+  font-weight: 400;
+}
+
+summary.item {
+  color: var(--ink);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+summary.item.unread {
+  font-weight: 700;
+}
+
 input[readonly] {
   background: var(--ground);
+}
+
+form + .alert {
+  margin-top: 1rem;
 }

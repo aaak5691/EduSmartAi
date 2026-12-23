@@ -61,7 +61,7 @@ def money(amount: Decimal) -> str:
     return f"{'-' if amount < 0 else ''}₹{f'{groups},' if groups else ''}{tail}.{paise}"
 
 
-def _day(day: date) -> str:
+def format_day(day: date) -> str:
     return f"{day.day} {day:%b %Y}"
 
 
@@ -95,12 +95,15 @@ def draw_receipt(receipt: Receipt) -> bytes:
     text("Fee receipt", 12)
     if receipt.reversed_on:
         pdf.set_text_color(163, 39, 31)
-        text(f"REVERSED on {_day(receipt.reversed_on)}. This receipt is not valid.", 12)
+        text(
+            f"REVERSED on {format_day(receipt.reversed_on)}. This receipt is not valid.",
+            12,
+        )
         pdf.set_text_color(0)
     pdf.ln(4)
     details = [
         ("Receipt number", receipt.name),
-        ("Date", _day(receipt.received_on)),
+        ("Date", format_day(receipt.received_on)),
         ("Student", receipt.student),
         ("Admission number", receipt.admission_number),
         ("Paid by", METHODS[PaymentMethod(receipt.method)]),

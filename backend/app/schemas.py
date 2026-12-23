@@ -7,6 +7,7 @@ from zoneinfo import available_timezones
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -18,7 +19,15 @@ from pydantic import (
     model_validator,
 )
 
-from app.models import AttendanceStatus, ConcessionKind, MembershipStatus, PaymentMethod, Role
+from app.models import (
+    AttendanceStatus,
+    ConcessionKind,
+    EmailStatus,
+    MembershipStatus,
+    NotificationKind,
+    PaymentMethod,
+    Role,
+)
 
 
 def _known_timezone(value: str) -> str:
@@ -119,6 +128,7 @@ class Me(Output):
     role: Role | None
     permissions: list[str]
     has_children: bool
+    unread_messages: int
     schools: list[SchoolSummary]
 
 
@@ -732,3 +742,97 @@ class Outstanding(Output):
     balance: Money
     overdue: Money
     classes: list[OutstandingClass]
+
+
+class NoticeFileOut(Output):
+    id: uuid.UUID
+    name: str
+    size: int
+
+
+class NoticeCreate(Input):
+    """Without a class or section, it goes to the whole school. Without a time, it goes now."""
+
+    title: Label
+    body: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)
+    ]
+    class_id: uuid.UUID | None = None
+    section_id: uuid.UUID | None = None
+    is_important: bool = False
+    publish_at: AwareDatetime | None = None
+    file_ids: Annotated[set[uuid.UUID], Field(max_length=3)] = set()
+
+    @model_validator(mode="after")
+    def check_audience(self) -> Self:
+        if self.class_id and self.section_id:
+            raise ValueError("Choose a class or a section, not both")
+        return self
+
+
+class NoticeOut(Output):
+    id: uuid.UUID
+    title: str
+    body: str
+    audience: str
+    is_important: bool
+    publish_at: datetime
+    published_at: datetime | None
+    created_by_email: str
+    files: list[NoticeFileOut]
+    recipients: int
+    emails: dict[EmailStatus, int]
+
+
+class NoticePage(Output):
+    total: int
+    notices: list[NoticeOut]
+
+
+class AudienceReach(Output):
+    people: int
+    students_without_parent: int
+
+
+class Delivery(Output):
+    id: uuid.UUID
+    kind: NotificationKind
+    title: str
+    full_name: str
+    email: str
+    status: EmailStatus
+    attempts: int
+    created_at: datetime
+    emailed_at: datetime | None
+    read: bool
+
+
+class DeliveryPage(Output):
+    total: int
+    deliveries: list[Delivery]
+
+
+class ReminderSettings(Input):
+    fee_reminder_days: Annotated[int, Field(ge=0, le=60)]
+
+
+class EmailAlerts(Input):
+    email_alerts: bool
+
+
+class MessageOut(Output):
+    id: uuid.UUID
+    kind: NotificationKind
+    title: str
+    body: str
+    is_important: bool
+    created_at: datetime
+    read: bool
+    files: list[NoticeFileOut]
+
+
+class MessagePage(Output):
+    total: int
+    unread: int
+    email_alerts: bool
+    messages: list[MessageOut]

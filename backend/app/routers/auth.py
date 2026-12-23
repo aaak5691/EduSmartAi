@@ -14,6 +14,7 @@ from app.models import (
     Guardian,
     Membership,
     MembershipStatus,
+    Notification,
     RecoveryCode,
     School,
     TokenPurpose,
@@ -21,6 +22,7 @@ from app.models import (
     UserSession,
     UserToken,
 )
+from app.notifications import in_inbox
 from app.permissions import ROLES_NEEDING_SECOND_STEP
 from app.schemas import (
     ChallengeRequest,
@@ -377,6 +379,11 @@ async def me(current: SignedInUser, db: Db) -> Me:
             )
         )
     )
+    unread = current.membership and await db.scalar(
+        select(func.count()).where(
+            *in_inbox(current.membership), Notification.read_at.is_(None)
+        )
+    )
     return Me(
         email=current.user.email,
         is_platform_admin=current.user.is_platform_admin,
@@ -384,6 +391,7 @@ async def me(current: SignedInUser, db: Db) -> Me:
         role=current.membership.role if current.membership else None,
         permissions=sorted(current.permissions),
         has_children=bool(has_children),
+        unread_messages=unread or 0,
         schools=[SchoolSummary.model_validate(school) for school in current.schools],
     )
 

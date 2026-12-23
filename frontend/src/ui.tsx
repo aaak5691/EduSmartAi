@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { FormEvent, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
-import { errorText, request } from "./api";
+import type { FormEvent, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import { download, errorText, request } from "./api";
+import type { NoticeFile } from "./api";
 
 export function Field({
   label,
@@ -17,6 +18,16 @@ export function Field({
           {hint}
         </small>
       )}
+    </div>
+  );
+}
+
+export function TextArea({ label, ...area }: { label: string } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <textarea id={id} rows={6} {...area} />
     </div>
   );
 }
@@ -160,6 +171,62 @@ export function ConfirmButton({
 
 export function formatDate(day: string) {
   return new Date(`${day}T00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+export function formatTime(time: string) {
+  return new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Previous and next buttons for a list that is loaded a page at a time. */
+export function Pager({
+  offset,
+  size,
+  total,
+  onChange,
+}: {
+  offset: number;
+  size: number;
+  total: number;
+  onChange: (offset: number) => void;
+}) {
+  if (total <= size) return null;
+  return (
+    <div className="months">
+      <button className="secondary" disabled={offset === 0} onClick={() => onChange(offset - size)}>
+        Newer
+      </button>
+      <span role="status">
+        {offset + 1} to {Math.min(offset + size, total)} of {total}
+      </span>
+      <button className="secondary" disabled={offset + size >= total} onClick={() => onChange(offset + size)}>
+        Older
+      </button>
+    </div>
+  );
+}
+
+/** The attachments of a notice. The path is where this person may download them. */
+export function Files({ files, path }: { files: NoticeFile[]; path: string }) {
+  const { busy, error, run } = useAction();
+  if (files.length === 0) return null;
+  return (
+    <>
+      <div className="actions">
+        {files.map((file) => (
+          <button
+            key={file.id}
+            type="button"
+            className="secondary file"
+            disabled={busy}
+            onClick={() => void run(() => download(`${path}/${file.id}`, file.name))}
+          >
+            Download {file.name}
+          </button>
+        ))}
+      </div>
+      {error && <Alert>{error}</Alert>}
+    </>
+  );
 }
 
 const RUPEES = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
