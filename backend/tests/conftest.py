@@ -1,0 +1,168 @@
+"""Tests need a real PostgreSQL. Set EDUSMART_TEST_OWNER_URL to an empty database's owner."""
+
+import os
+import re
+import secrets
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pyotp
+import pytest
+from cryptography.fernet import Fernet
+from sqlalchemy.engine import make_url
+
+OWNER_URL = os.environ.get("EDUSMART_TEST_OWNER_URL")
+if not OWNER_URL:
+    pytest.exit("Set EDUSMART_TEST_OWNER_URL to a disposable PostgreSQL database.", returncode=2)
+
+APP_PASSWORD = secrets.token_hex(16)
+os.environ |= {
+    "EDUSMART_ENVIRONMENT": "development",
+    "EDUSMART_MIGRATION_DATABASE_URL": OWNER_URL,
+    "EDUSMART_DATABASE_URL": make_url(OWNER_URL)
+    .set(username="edusmart_app", password=APP_PASSWORD)
+    .render_as_string(hide_password=False),
+    "EDUSMART_JWT_SECRET": secrets.token_hex(32),
+    "EDUSMART_ENCRYPTION_KEY": Fernet.generate_key().decode(),
+}
+
+from httpx import ASGITransport, AsyncClient, Response  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine  # noqa: E402
+
+from app import mailer  # noqa: E402
+from app.cli import create_platform_admin  # noqa: E402
+from app.main import app  # noqa: E402
+
+BACKEND = Path(__file__).parent.parent
+PASSWORD = "correct horse battery"
+
+
+@pytest.fixture(scope="session")
+async def owner() -> AsyncIterator[AsyncEngine]:
+    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, check=True)
+    engine = create_async_engine(OWNER_URL)
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(f"ALTER ROLE edusmart_app LOGIN PASSWORD '{APP_PASSWORD}'")
+        )
+    yield engine
+    await engine.dispose()
+
+
+@pytest.fixture
+def outbox(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    sent: list[tuple[str, str]] = []
+
+    async def capture(to: str, subject: str, body: str) -> bool:
+        sent.append((to, body))
+        return True
+
+    monkeypatch.setattr(mailer, "send_email", capture)
+    return sent
+
+
+def link_token(body: str) -> str:
+    match = re.search(r"#(\S+)", body)
+    assert match
+    return match.group(1)
+
+
+def new_client() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1")
+
+
+@dataclass
+class Person:
+    email: str
+    client: AsyncClient
+    secret: str | None = None
+    recovery_codes: list[str] = field(default_factory=list)
+
+    def use(self, response: Response) -> None:
+        self.client.headers["Authorization"] = f"Bearer {response.json()['access_token']}"
+
+    async def accept(self, token: str) -> None:
+        response = await self.client.post(
+            "/auth/invites/accept", json={"token": token, "password": PASSWORD}
+        )
+        assert response.status_code == 200, response.text
+
+    async def submit_password(self, password: str = PASSWORD) -> Response:
+        return await self.client.post(
+            "/auth/sign-in", json={"email": self.email, "password": password}
+        )
+
+    async def sign_in(self) -> None:
+        """First sign-in for anyone. Sets up the second step when it is asked for."""
+        response = await self.submit_password()
+        assert response.status_code == 200, response.text
+        if response.json()["status"] == "setup_required":
+            challenge = response.json()["challenge"]
+            setup = await self.client.post("/auth/second-step/setup", json={"challenge": challenge})
+            self.secret = setup.json()["secret"]
+            response = await self.client.post(
+                "/auth/second-step/confirm",
+                json={"challenge": challenge, "code": pyotp.TOTP(self.secret).now()},
+            )
+            assert response.status_code == 200, response.text
+            self.recovery_codes = response.json()["recovery_codes"]
+        self.use(response)
+
+
+@dataclass
+class SchoolFixture:
+    id: str
+    name: str
+    admin: Person
+
+
+@dataclass
+class World:
+    outbox: list[tuple[str, str]]
+    platform: Person
+    make_school: Callable[[], Awaitable[SchoolFixture]]
+    hire: Callable[[SchoolFixture, str], Awaitable[Person]]
+
+
+@pytest.fixture
+async def world(owner: AsyncEngine, outbox: list[tuple[str, str]]) -> AsyncIterator[World]:
+    clients: list[AsyncClient] = []
+
+    def person(kind: str) -> Person:
+        client = new_client()
+        clients.append(client)
+        return Person(f"{kind}-{secrets.token_hex(4)}@example.com", client)
+
+    platform = person("platform")
+    await platform.accept(link_token(await create_platform_admin(platform.email)))
+    await platform.sign_in()
+
+    async def make_school() -> SchoolFixture:
+        admin = person("admin")
+        name = f"School {secrets.token_hex(4)}"
+        response = await platform.client.post(
+            "/platform/schools",
+            json={"name": name, "admin_name": "Asha Admin", "admin_email": admin.email},
+        )
+        assert response.status_code == 201, response.text
+        await admin.accept(link_token(outbox[-1][1]))
+        await admin.sign_in()
+        return SchoolFixture(response.json()["school"]["id"], name, admin)
+
+    async def hire(school: SchoolFixture, role: str) -> Person:
+        member = person(role)
+        response = await school.admin.client.post(
+            "/staff", json={"full_name": f"Test {role}", "email": member.email, "role": role}
+        )
+        assert response.status_code == 201, response.text
+        await member.accept(link_token(outbox[-1][1]))
+        await member.sign_in()
+        return member
+
+    yield World(outbox, platform, make_school, hire)
+    for client in clients:
+        await client.aclose()

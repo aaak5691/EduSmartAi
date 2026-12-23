@@ -1,1 +1,55 @@
 # EduSmartAi
+
+School management with AI help for teachers. One FastAPI application, a React frontend and a PostgreSQL database shared by many schools.
+
+## Run it locally
+
+You need Python 3.13, Node 22 and PostgreSQL 16.
+
+1. Create an empty database, then copy `backend/.env.example` to `backend/.env` and fill it in.
+2. Set up the backend:
+
+   ```sh
+   cd backend
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements-dev.txt
+   alembic upgrade head
+   ```
+
+3. The migration creates the `edusmart_app` database role without a login. In `psql`, as the database owner, run `ALTER ROLE edusmart_app LOGIN;` and then `\password edusmart_app`. Put that password in `EDUSMART_DATABASE_URL`.
+4. Create the first platform admin. This prints a link for choosing a password:
+
+   ```sh
+   python -m app.cli you@example.com
+   ```
+
+5. Start the API with `uvicorn app.main:app --reload`.
+6. In another terminal, start the frontend and open http://localhost:5173:
+
+   ```sh
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+Without a mail server, the API prints each email, including its link, in its log.
+
+## Test it
+
+The tests need the owner URL of an empty, disposable database. They set the password of its server's `edusmart_app` role.
+
+```sh
+cd backend
+EDUSMART_TEST_OWNER_URL=postgresql+asyncpg://OWNER:PASSWORD@localhost:5432/edusmart_test pytest
+```
+
+## How schools are kept apart
+
+- Each request reads the user's role from the database, then sets the school for that one transaction (`app/deps.py`).
+- PostgreSQL row-level security refuses other schools' rows, even if a query forgets its filter.
+- The API will not start with a database role that bypasses these rules.
+- A new table needs its policies in the migration and an entry in `tests/test_schools.py`. A test fails until it has one.
+
+## Hosting
+
+Serve the frontend and `/api` from the same address, for example with a rewrite rule. The session cookie is not sent across sites.
